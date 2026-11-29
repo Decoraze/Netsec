@@ -41,6 +41,7 @@ function detect(st,raw){ var acts=[], hints=[], t=String(raw||'').replace(/[â€“â
   function scan(re,kind){ var x; re.lastIndex=0; while((x=re.exec(work))){ found.push({pos:x.index,end:x.index+x[0].length,kind:kind}); work=work.slice(0,x.index)+new Array(x[0].length+1).join('#')+work.slice(x.index+x[0].length); } }
   scan(/ip\s+(?:add\w*\s+)?and\s+mac\s+(?:add\w*\s+)?spoof\w*|mac\s+(?:add\w*\s+)?and\s+ip\s+(?:add\w*\s+)?spoof\w*|mac\s+(?:add\w*\s+)?spoof\w*/g,'ipsgm');
   scan(/ip\s+(?:add\w*\s+)?spoof\w*[^.#]{0,60}?to\s+the\s+internet/g,'spoofout');
+  scan(/spoof\w*\s+ip\s+add\w*[^.#]{0,40}?to\s+the\s+internet/g,'spoofout');
   scan(/ip\s+(?:add\w*\s+)?spoof\w*/g,'ipsg');
   scan(/dhcp\s+starvation/g,'starv'); scan(/rogue\s+dhcp|dhcp\s+(?:server\s+)?spoof\w*/g,'rogue'); scan(/arp\s+(?:poison\w*|spoof\w*)/g,'dai');
   scan(/mac\s+(?:add\w*\s+)?(?:table\s+)?flood\w*|cam\s+(?:table\s+)?overflow/g,'mac'); scan(/switch\s+spoof\w*|\bdtp\b|vlan\s+hopping/g,'dtp'); scan(/double[\s-]*tagg?\w*/g,'dtag');
@@ -103,9 +104,9 @@ function applyTable(st,text){ var rep=[], prev=null, C=analyse(st);
     if(pick){ var un=(quads[0]&&pfx!==null&&pfx<=30)?mk(quads[0],pfx):null; if(!un){ rep.push({line:raw,ok:false,msg:'"'+pick+' usable" needs the network and prefix on the same line, for example 192.168.30.80/29 '+pick+' usable'}); return; } quads[0]=(pick==='first'?un.first:un.last); }
     var ip=null, gw=null, dns=null; if(mode){ gw=quads[0]||null; dns=quads[1]||null; } else { ip=quads[0]||null; gw=quads[1]||null; dns=quads[2]||null; }
     if(isHost(dev)||(isSwitch(dev)&&rng)){
-      if(rng||port){ var ports=rng?rng.ports:[port], hit=null, hsw=null; st.devices.forEach(function(swd){ (C.ranges[swd.id]||[]).forEach(function(r){ if(!hit&&ports.some(function(p){return r.set[p];})){ hit=r; hsw=swd; } }); });
+      if(rng||port){ var ports=rng?rng.ports:[port], hit=null, hsw=null; (function(){ var first=isSwitch(dev)?[dev]:[]; if(isHost(dev)) st.cables.forEach(function(c){ var o=c.a.dev===dev.id?c.b.dev:(c.b.dev===dev.id?c.a.dev:null); var od=o&&st.devices.filter(function(x){return x.id===o;})[0]; if(od&&isSwitch(od)&&first.indexOf(od)<0) first.push(od); }); return first.concat(st.devices.filter(function(x){return first.indexOf(x)<0;})); })().forEach(function(swd){ (C.ranges[swd.id]||[]).forEach(function(r){ if(!hit&&ports.some(function(p){return r.set[p];})){ hit=r; hsw=swd; } }); });
         if(!hit){ rep.push({line:raw,ok:false,msg:'no switch has a port range for '+shortPort(ports[0])+(ports.length>1?'-'+portNum(ports[ports.length-1]):'')+' yet. Right-click the switch, add the range, then press Apply again'}); return; }
-        var v=st.vlans[hit.vlan]=st.vlans[hit.vlan]||{}; if(gw) v.gw=gw; if(pfx!==null) v.prefix=String(pfx); if(dns) v.dns=dns; v.mode=(mode==='dhcp'||!ip)?'dhcp':'static'; delete v.assumed;
+        var v=st.vlans[hit.vlan]=st.vlans[hit.vlan]||{}; if(gw) v.gw=gw; if(pfx!==null) v.prefix=String(pfx); if(dns) v.dns=dns; v.mode=(mode==='dhcp'||!ip)?'dhcp':'static'; delete v.assumed; if(isHost(dev)&&ip&&mode!=='dhcp') st.addr[dev.id+'|NIC']={ip:ip,p:pfx!==null?String(pfx):''};
         rep.push({line:raw,ok:true,msg:'VLAN '+hit.vlan+' on '+hsw.name+': '+(v.mode==='dhcp'?'DHCP':'static')+(v.gw?', gateway '+v.gw:'')+(v.prefix?' /'+v.prefix:'')+(v.dns?', DNS '+v.dns:'')}); return; }
       var key=dev.id+'|NIC'; if(mode==='dhcp'){ dev.cfg.mode='dhcp'; delete st.addr[key]; rep.push({line:raw,ok:true,msg:dev.name+': DHCP client'}); return; }
       if(ip){ st.addr[key]={ip:ip,p:pfx!==null?String(pfx):''}; rep.push({line:raw,ok:true,msg:dev.name+' = '+ip+(pfx!==null?'/'+pfx:'')}); return; }

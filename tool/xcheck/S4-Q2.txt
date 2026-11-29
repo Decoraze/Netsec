@@ -1,0 +1,123 @@
+##### S4-Q2 (tool copy, Rack 1D, platform real) #####
+
+(1) INPUTS
+Appendix A mode: formula (row 1, col D, ISP2)
+Appendix A resolved: edge 172.17.10.17/30, ISP 172.17.10.18, public 129.126.142.32/29, pool 129.126.142.33 - 129.126.142.37, static 129.126.142.38
+- set state.rack.isp = "2"  (Appendix A box: ISP2 (paper: Connect R2 G0/0/0 to ISP2))
+- device FW1 (fw)
+- device R2 (router)
+- device ISP (isp)
+- device PC-C (pc)
+- device Attacker (attacker)
+- cable FW1 E1/1 <-> R2 G0/0/1
+- cable R2 G0/0/0 <-> ISP ISP1
+- cable FW1 E1/4 <-> PC-C NIC
+- cable Attacker NIC <-> ISP ISP2
+- set PC-C cfg.roles.web = true  (tick: Web server (Outside users can visit it = on by default))
+- table box:
+    R2 G0/0/0 Refer Appendix A
+    G0/0/1 10.4.4.1 / 30
+    PC-C NIC 129.126.142.32/29 last usable
+- table report:
+    OK  R2 G0/0/0 Refer Appendix A  -> R2 G0/0/0: filled in automatically (Appendix A)
+    OK  G0/0/1 10.4.4.1 / 30  -> R2 G0/0/1 = 10.4.4.1/30
+    OK  PC-C NIC 129.126.142.32/29 last usable  -> PC-C = 129.126.142.38/29
+- set R2 cfg.noNat = true  (tick: No NAT ("without the use of NAT"))
+- question text pasted + Detect pressed. Detect ticked: FW1 → TCP SYN flood defence; R2 → IP spoofing out to the Internet (ANTI-SPOOF)
+
+(2) WARNINGS
+(none)
+
+Auto-added notes (Checks):
+- FW1: clear configure nat
+- FW1: 1 route
+- FW1: access-list OUTSIDE-IN extended permit tcp any host 129.126.142.38 eq www
+- FW1: policy-map global_policy
+- R2: no ip nat lines
+- R2: 2 static routes
+
+Tool path checks (Results -> Checks): 3/3 ok
+  ok   PC-C -> gateway 129.126.142.33: on FW1 E1/4
+  ok   PC-C -> Internet: FW1 (dmz → outside) → R2 (NAT) → ISP
+  ok   Internet -> web server PC-C: http://129.126.142.38 → R2 (static NAT to 129.126.142.38) → FW1 → PC-C
+
+Addressing (tool grid):
+  [Link FW1 – R2 · 10.4.4.0/30]
+    FW1 | E1/1 | 10.4.4.2/30 | /30 link: the other usable address
+    R2 | G0/0/1 | 10.4.4.1/30 | typed
+  [Link FW1 – PC-C · 129.126.142.32/29]
+    FW1 | E1/4 | 129.126.142.33/29 | first usable (gateway for the hosts)
+    PC-C | – | 129.126.142.38/29 | gw 129.126.142.33 | typed
+  [ISP link (Appendix A) · 172.17.10.16/30]
+    R2 | G0/0/0 | 172.17.10.17/30 | Appendix A (rack 1D, ISP2)
+    ISP | – | 172.17.10.18/30 | Appendix A (rack 1D, ISP2): ISP next hop
+  [ISP link (Appendix A)]
+    Attacker | –
+    ISP | –
+
+(3) CONFIGS
+! ===== FW1 =====
+enable
+configure terminal
+hostname FW1
+clear configure nat
+interface Ethernet1/1
+ no switchport
+ nameif outside
+ security-level 0
+ ip address 10.4.4.2 255.255.255.252
+ no shutdown
+ exit
+interface Ethernet1/4
+ no switchport
+ nameif dmz
+ security-level 50
+ ip address 129.126.142.33 255.255.255.248
+ no shutdown
+ exit
+route outside 0.0.0.0 0.0.0.0 10.4.4.1
+access-list OUTSIDE-IN extended permit tcp any host 129.126.142.38 eq www
+access-group OUTSIDE-IN in interface outside
+access-list WEB-TRAFFIC extended permit tcp any host 129.126.142.38 eq www
+class-map WEB-CLASS
+ match access-list WEB-TRAFFIC
+ exit
+policy-map WEB-POLICY
+ class WEB-CLASS
+  set connection embryonic-conn-max 50 per-client-embryonic-max 5
+  exit
+ exit
+service-policy WEB-POLICY interface outside
+policy-map global_policy
+ class inspection_default
+  inspect icmp
+  exit
+ exit
+end
+
+! ===== R2 =====
+enable
+configure terminal
+hostname R2
+ip access-list extended ANTI-SPOOF
+ 10 permit ip 129.126.142.32 0.0.0.7 any
+ 20 permit ip 10.4.4.0 0.0.0.3 any
+ 100 deny ip any any log
+ exit
+interface GigabitEthernet0/0/0
+ ip address 172.17.10.17 255.255.255.252
+ no shutdown
+ exit
+interface GigabitEthernet0/0/1
+ ip address 10.4.4.1 255.255.255.252
+ ip access-group ANTI-SPOOF in
+ no shutdown
+ exit
+ip route 0.0.0.0 0.0.0.0 172.17.10.18
+ip route 129.126.142.32 255.255.255.248 10.4.4.2
+end
+
+(4) GAPS
+- Detect did not tick R2 ANTI-SPOOF for the wording "internal users from sending spoof IP addresses out to the Internet" (it only ticked FW1 SYN flood). Ticked by hand; a student relying on Detect would miss it.
+- Cosmetic: with No NAT ticked the Checks tab still labels the paths "R2 (NAT)" and "static NAT to 129.126.142.38"; the configs correctly have no NAT lines.
+- "Last usable IP of the public block": the student must work out the public block (129.126.142.32/29 for rack 1D ISP2) and type it on the table line with "last usable"; the tool does not offer the Appendix A block as a keyword in the table.

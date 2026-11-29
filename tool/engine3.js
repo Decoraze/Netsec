@@ -118,7 +118,7 @@ function generate(C){
     if(shD.length){ A(K,'arp access-list STATIC-HOSTS'); shD.forEach(function(h){ A(K,' permit ip host '+h.ip+' mac host '+h.mac); }); A(K,' exit'); uniq(shD.map(function(h){return String(h.vlan);})).forEach(function(v){ A(K,'ip arp inspection filter STATIC-HOSTS vlan '+v); }); }
     sh.forEach(function(h){ var rg=h.port?rangeOfPort(rs,expandPort(h.port)):null; if(rg&&(rg.r.d.ipsg||rg.r.d.ipsgm)) A(K,'ip source binding '+h.mac+' vlan '+rg.vlan+' '+h.ip+' interface '+expandPort(h.port)); });
     var err=String(cfg.errSec||'').trim();
-    if(err){ var n0=K.L.length; if(anyD('mac')) A(K,'errdisable recovery cause psecure-violation'); if(anyD('bpdu')) A(K,'errdisable recovery cause bpduguard'); if(anyD('starv')) A(K,'errdisable recovery cause dhcp-rate-limit'); if(anyD('dai')&&String(cfg.daiRate||'').trim()) A(K,'errdisable recovery cause arp-inspection');
+    if(err){ var n0=K.L.length; if(anyD('mac')||anyD('ipsgm')) A(K,'errdisable recovery cause psecure-violation'); if(anyD('bpdu')) A(K,'errdisable recovery cause bpduguard'); if(anyD('starv')) A(K,'errdisable recovery cause dhcp-rate-limit'); if(anyD('dai')&&String(cfg.daiRate||'').trim()) A(K,'errdisable recovery cause arp-inspection');
       if(K.L.length>n0) A(K,'errdisable recovery interval '+err); else C.warn('Errdisable recovery is set but no defence that shuts a port is ticked.',d.name); K.ver.push('show interfaces status err-disabled'); }
     if(t3) t3.pre.forEach(function(l){A(K,l);});
     // routed ports (L3 switch)

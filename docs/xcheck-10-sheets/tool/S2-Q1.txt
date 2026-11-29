@@ -1,0 +1,166 @@
+##### S2-Q1 (tool copy, Rack 1D, platform real) #####
+
+(1) INPUTS
+Appendix A mode: formula (row 1, col D, ISP1)
+Appendix A resolved: edge 172.17.9.17/30, ISP 172.17.9.18, public 203.149.210.32/29, pool 203.149.210.33 - 203.149.210.37, static 203.149.210.38
+- device R1 (router)
+- device DSW1 (l3sw)
+- device SW1 (l2sw)
+- device SW2 (l2sw)
+- device PC-A (pc)
+- device PC-B (pc)
+- cable R1 G0/0/0 <-> DSW1 G1/0/23
+- cable DSW1 G1/0/3 <-> SW2 G1/0/1
+- cable SW1 G1/0/2 <-> SW2 G1/0/2
+- cable PC-A NIC <-> SW1 G1/0/3
+- cable PC-B NIC <-> SW2 G1/0/3
+- port range SW1 G1/0/3-24 VLAN 10 ticks: none
+- port range SW2 G1/0/3-24 VLAN 20 ticks: none
+- set R1 cfg.dhcpServer = true  (tick: DHCP server for the PC VLANs)
+- table box:
+    R1 G0/0/0 10.2.1.5 /29 - -
+    PC-A G1/0/3-24 DHCP /25 192.168.10.126 8.8.8.8
+- table report:
+    OK  R1 G0/0/0 10.2.1.5 /29 - -  -> R1 G0/0/0 = 10.2.1.5/29
+    OK  PC-A G1/0/3-24 DHCP /25 192.168.10.126 8.8.8.8  -> VLAN 10 on SW1: DHCP, gateway 192.168.10.126 /25, DNS 8.8.8.8
+- table box:
+    PC-B NIC 192.168.20.50 /26 192.168.20.62 8.8.8.8
+- table report:
+    OK  PC-B NIC 192.168.20.50 /26 192.168.20.62 8.8.8.8  -> PC-B = 192.168.20.50/26
+- set state.vlans.20 = {"gw":"192.168.20.62","prefix":"26","dns":"8.8.8.8","mode":"static"}  (addressing grid, VLAN 20 row: gateway 192.168.20.62 /26, DNS 8.8.8.8, Static (a "PC-B G1/0/3-24 ..." table line would hit SW1's range first))
+- question text pasted + Detect pressed. Detect ticked: nothing
+    Detect hints: DHCP starvation: tick it on the right switch range by hand. | Rogue DHCP: tick it on the right switch range by hand.
+- ticked by hand on SW1 range G1/0/3-24 (VLAN 10): DHCP starvation, Rogue DHCP server
+
+(2) WARNINGS
+(none)
+
+Auto-added notes (Checks):
+- SW1: no ip dhcp snooping information option
+- SW1: ip dhcp snooping trust
+- DSW1: ip helper-address 10.2.1.5
+- R1: 2 static routes
+
+Tool path checks (Results -> Checks): 3/3 ok
+  ok   PCs in VLAN 10 (SW1 G1/0/3-24) -> gateway 192.168.10.126: on DSW1 Vlan10
+  ok   PCs in VLAN 10 (SW1 G1/0/3-24) -> DHCP server R1 (10.2.1.5): relayed by DSW1: DSW1 → R1
+  ok   PCs in VLAN 20 (SW2 G1/0/3-24) -> gateway 192.168.20.62: on DSW1 Vlan20
+
+Addressing (tool grid):
+  [VLAN 10 · 192.168.10.0/25]
+    PC ports | SW1 G1/0/3-24 | DHCP/25 | gw 192.168.10.126 | dns 8.8.8.8 | dhcp
+    DSW1 | Vlan10 | 192.168.10.126/25 | single L3 switch: SVI = the gateway
+    PC-A | – | DHCP/25 | gw 192.168.10.126 | DHCP client
+  [VLAN 20 · 192.168.20.0/26]
+    PC ports | SW2 G1/0/3-24 | DHCP/26 | gw 192.168.20.62 | dns 8.8.8.8 | static
+    DSW1 | Vlan20 | 192.168.20.62/26 | single L3 switch: SVI = the gateway
+    PC-B | – | 192.168.20.50/26 | gw 192.168.20.62 | typed
+  [Link R1 – DSW1 · 10.2.1.0/29]
+    R1 | G0/0/0 | 10.2.1.5/29 | typed
+    DSW1 | G1/0/23 | 10.2.1.1/29 | first usable (gateway for the hosts)
+
+(3) CONFIGS
+! ===== SW1 =====
+enable
+configure terminal
+hostname SW1
+vlan 10
+ name VLAN10
+ exit
+vlan 20
+ name VLAN20
+ exit
+ip dhcp snooping
+ip dhcp snooping vlan 10
+no ip dhcp snooping information option
+interface GigabitEthernet1/0/2
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20
+ ip dhcp snooping trust
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/3 - 24
+ switchport mode access
+ switchport access vlan 10
+ spanning-tree portfast
+ ip dhcp snooping limit rate 10
+ no shutdown
+ exit
+end
+
+! ===== SW2 =====
+enable
+configure terminal
+hostname SW2
+vlan 10
+ name VLAN10
+ exit
+vlan 20
+ name VLAN20
+ exit
+interface range GigabitEthernet1/0/1 - 2
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/3 - 24
+ switchport mode access
+ switchport access vlan 20
+ spanning-tree portfast
+ no shutdown
+ exit
+end
+
+! ===== DSW1 =====
+enable
+configure terminal
+hostname DSW1
+ip routing
+vlan 10
+ name VLAN10
+ exit
+vlan 20
+ name VLAN20
+ exit
+interface GigabitEthernet1/0/23
+ no switchport
+ ip address 10.2.1.1 255.255.255.248
+ no shutdown
+ exit
+interface GigabitEthernet1/0/3
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20
+ no shutdown
+ exit
+interface Vlan10
+ ip address 192.168.10.126 255.255.255.128
+ ip helper-address 10.2.1.5
+ no shutdown
+ exit
+interface Vlan20
+ ip address 192.168.20.62 255.255.255.192
+ no shutdown
+ exit
+end
+
+! ===== R1 =====
+enable
+configure terminal
+hostname R1
+interface GigabitEthernet0/0/0
+ ip address 10.2.1.5 255.255.255.248
+ no shutdown
+ exit
+ip dhcp excluded-address 192.168.10.126
+ip dhcp pool VLAN10-POOL
+ network 192.168.10.0 255.255.255.128
+ default-router 192.168.10.126
+ dns-server 8.8.8.8
+ exit
+ip route 192.168.10.0 255.255.255.128 10.2.1.1
+ip route 192.168.20.0 255.255.255.192 10.2.1.1
+end
+
+(4) GAPS
+- Paper names no switch for the DHCP defences. Detect could not choose (two switches have ranges) and gave a hint; ticked on SW1 VLAN 10 (the DHCP-client VLAN). A hand answer might also enable it on SW2/VLAN 20.
+- DSW1 G1/0/23 address "deduce": tool gave the next free address in 10.2.1.0/29 = 10.2.1.1 (R1 is .5).

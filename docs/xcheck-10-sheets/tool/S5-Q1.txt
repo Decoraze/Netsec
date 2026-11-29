@@ -1,0 +1,143 @@
+##### S5-Q1 (tool copy, Rack 1D, platform real) #####
+
+(1) INPUTS
+Appendix A mode: formula (row 1, col D, ISP1)
+Appendix A resolved: edge 172.17.9.17/30, ISP 172.17.9.18, public 203.149.210.32/29, pool 203.149.210.33 - 203.149.210.37, static 203.149.210.38
+- device R1 (router)
+- device SW1 (l2sw)
+- device PC-A (pc)
+- device PC-B (pc)
+- cable R1 G0/0/1 <-> SW1 G1/0/24
+- cable PC-A NIC <-> SW1 G1/0/1
+- cable PC-B NIC <-> SW1 G1/0/13
+- port range SW1 G1/0/1-12 VLAN 10 ticks: none
+- port range SW1 G1/0/13-23 VLAN 20 ticks: none
+- set R1 cfg.dhcpServer = true  (tick: DHCP server for the PC VLANs)
+- table box:
+    PC-A G1/0/1-12 DHCP /25 192.168.14.1
+    PC-B G1/0/13-23 DHCP /25 192.168.14.129
+- table report:
+    OK  PC-A G1/0/1-12 DHCP /25 192.168.14.1  -> VLAN 10 on SW1: DHCP, gateway 192.168.14.1 /25
+    OK  PC-B G1/0/13-23 DHCP /25 192.168.14.129  -> VLAN 20 on SW1: DHCP, gateway 192.168.14.129 /25
+- question text pasted + Detect pressed. Detect ticked: SW1 / VLAN 10 → DHCP starvation; SW1 / VLAN 20 → DHCP starvation; SW1 / VLAN 10 → IP + MAC spoofing; SW1 / VLAN 20 → IP + MAC spoofing
+- set SW1 cfg.errSec = "40"  (Switch-wide options: Auto-recover after (s) = 40)
+- First attempt (rejected): table lines "R1 G0/0/1.10 192.168.14.1 /25" and "G0/0/1.20 192.168.14.129 /25" were both read as R1 G0/0/1 (the subinterface number is dropped), the second overwrote the first, so R1 got one physical address 192.168.14.129/25 and SW1 G1/0/24 became an access port in VLAN 1. Those two lines were left out of the final input.
+- EXTRA LINES on R1:
+    interface GigabitEthernet0/0/1.10
+     encapsulation dot1Q 10
+     ip address 192.168.14.1 255.255.255.128
+     exit
+    interface GigabitEthernet0/0/1.20
+     encapsulation dot1Q 20
+     ip address 192.168.14.129 255.255.255.128
+     exit
+- EXTRA LINES on SW1:
+    errdisable recovery cause psecure-violation
+    interface GigabitEthernet1/0/24
+     switchport mode trunk
+     switchport trunk allowed vlan 10,20
+     ip dhcp snooping trust
+     exit
+
+(2) WARNINGS
+- R1 G0/0/1 has no IP address yet.
+
+Auto-added notes (Checks):
+- SW1: no ip dhcp snooping information option
+- SW1: switchport port-security
+
+Tool path checks (Results -> Checks): 0/2 ok
+  FAIL PCs in VLAN 10 (SW1 G1/0/1-12) -> gateway: no routing device is on this subnet (no L3 switch SVI or router interface)
+  FAIL PCs in VLAN 20 (SW1 G1/0/13-23) -> gateway: no routing device is on this subnet (no L3 switch SVI or router interface)
+
+Addressing (tool grid):
+  [VLAN 10 · 192.168.14.0/25]
+    PC ports | SW1 G1/0/1-12 | DHCP/25 | gw 192.168.14.1 | dhcp
+    PC-A | – | DHCP/25 | gw 192.168.14.1 | DHCP client
+  [VLAN 20 · 192.168.14.128/25]
+    PC ports | SW1 G1/0/13-23 | DHCP/25 | gw 192.168.14.129 | dhcp
+    PC-B | – | DHCP/25 | gw 192.168.14.129 | DHCP client
+  [Link R1]
+    R1 | G0/0/1
+
+(3) CONFIGS
+! ===== SW1 =====
+enable
+configure terminal
+hostname SW1
+vlan 10
+ name VLAN10
+ exit
+vlan 20
+ name VLAN20
+ exit
+ip dhcp snooping
+ip dhcp snooping vlan 10,20
+no ip dhcp snooping information option
+errdisable recovery cause psecure-violation
+errdisable recovery cause dhcp-rate-limit
+errdisable recovery interval 40
+interface GigabitEthernet1/0/24
+ switchport mode access
+ switchport access vlan 1
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/1 - 12
+ switchport mode access
+ switchport access vlan 10
+ spanning-tree portfast
+ switchport port-security
+ ip dhcp snooping limit rate 10
+ ip verify source mac-check
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/13 - 23
+ switchport mode access
+ switchport access vlan 20
+ spanning-tree portfast
+ switchport port-security
+ ip dhcp snooping limit rate 10
+ ip verify source mac-check
+ no shutdown
+ exit
+errdisable recovery cause psecure-violation
+interface GigabitEthernet1/0/24
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20
+ ip dhcp snooping trust
+ exit
+end
+
+! ===== R1 =====
+enable
+configure terminal
+hostname R1
+interface GigabitEthernet0/0/1
+ no shutdown
+ exit
+ip dhcp excluded-address 192.168.14.1
+ip dhcp pool VLAN10-POOL
+ network 192.168.14.0 255.255.255.128
+ default-router 192.168.14.1
+ exit
+ip dhcp excluded-address 192.168.14.129
+ip dhcp pool VLAN20-POOL
+ network 192.168.14.128 255.255.255.128
+ default-router 192.168.14.129
+ exit
+interface GigabitEthernet0/0/1.10
+ encapsulation dot1Q 10
+ ip address 192.168.14.1 255.255.255.128
+ exit
+interface GigabitEthernet0/0/1.20
+ encapsulation dot1Q 20
+ ip address 192.168.14.129 255.255.255.128
+ exit
+end
+
+(4) GAPS
+- Extra lines typed on R1: interface GigabitEthernet0/0/1.10 /  encapsulation dot1Q 10 /  ip address 192.168.14.1 255.255.255.128 /  exit / interface GigabitEthernet0/0/1.20 /  encapsulation dot1Q 20 /  ip address 192.168.14.129 255.255.255.128 /  exit
+- Extra lines typed on SW1: errdisable recovery cause psecure-violation / interface GigabitEthernet1/0/24 /  switchport mode trunk /  switchport trunk allowed vlan 10,20 /  ip dhcp snooping trust /  exit
+- Router-on-a-stick is not supported: no subinterfaces (G0/0/1.10 / .20 with encapsulation dot1Q), and a switch port to a router can only be an access port (Link type Trunk is ignored when the other end is a router). The tool writes SW1 G1/0/24 as "switchport access vlan 1" with no DHCP snooping trust; the Extra lines override it to a trunk and add the trust (without the trust no PC gets an address).
+- IP + MAC spoofing tick (ipsgm) adds "switchport port-security" but the auto-recover option only writes "errdisable recovery cause psecure-violation" when MAC flooding is ticked; added it in Extra lines so a port shut by port security recovers after 40 s.
+- Tool still shows warnings / Checks FAIL for VLAN 10/20 gateway (it does not see the Extra-line subinterfaces). DHCP pools on R1 are generated correctly from the VLAN rows.

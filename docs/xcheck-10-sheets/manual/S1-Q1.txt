@@ -1,0 +1,123 @@
+S1-Q1  DHCP server (R1) behind FW1, relay on DSW1; SW1 defences: DHCP starvation + ARP poisoning
+Rack 1D (f=4). Hand-written reference answer.
+
+ADDRESSING
+Device  Interface           IP / mask                 Notes
+R1      G0/0/1              10.3.3.1/30               DHCP server (given)
+FW1     E1/2                10.3.3.2/30               nameif server, sec 50 (derived: other host of /30)
+FW1     E1/1                10.3.2.1/30               nameif inside, sec 100 (chosen)
+DSW1    G1/0/24 (routed)    10.3.2.2/30               chosen
+DSW1    Vlan30              192.168.30.30/27          PC-A gateway (given); helper -> 10.3.3.1
+DSW1    Vlan40              192.168.40.254/24         PC-B gateway (given)
+DSW1    G1/0/1, G1/0/2      trunk                     to SW1 G1/0/24, SW2 G1/0/24
+SW1     G1/0/1-20           access VLAN 30            G1/0/24 trunk uplink
+SW2     G1/0/5              access VLAN 40            G1/0/24 trunk uplink
+PC-A    NIC                 DHCP 192.168.30.1-.29/27  gw 192.168.30.30
+PC-B    NIC                 192.168.40.40/24          gw 192.168.40.254 (static)
+
+! ===== R1 =====
+hostname R1
+interface GigabitEthernet0/0/1
+ ip address 10.3.3.1 255.255.255.252
+ no shutdown
+exit
+ip route 192.168.30.0 255.255.255.224 10.3.3.2
+ip dhcp excluded-address 192.168.30.30
+ip dhcp pool VLAN30
+ network 192.168.30.0 255.255.255.224
+ default-router 192.168.30.30
+exit
+
+! ===== FW1 =====
+hostname FW1
+interface Vlan1
+ no nameif
+ no security-level
+ no ip address
+exit
+interface Ethernet1/1
+ nameif inside
+ security-level 100
+ ip address 10.3.2.1 255.255.255.252
+ no shutdown
+exit
+interface Ethernet1/2
+ no switchport
+ nameif server
+ security-level 50
+ ip address 10.3.3.2 255.255.255.252
+ no shutdown
+exit
+route inside 192.168.30.0 255.255.255.224 10.3.2.2
+route inside 192.168.40.0 255.255.255.0 10.3.2.2
+
+! ===== DSW1 =====
+hostname DSW1
+ip routing
+vlan 30
+exit
+vlan 40
+exit
+interface GigabitEthernet1/0/24
+ no switchport
+ ip address 10.3.2.2 255.255.255.252
+ no shutdown
+exit
+interface range GigabitEthernet1/0/1 - 2
+ switchport mode trunk
+ no shutdown
+exit
+interface Vlan30
+ ip address 192.168.30.30 255.255.255.224
+ ip helper-address 10.3.3.1
+ no shutdown
+exit
+interface Vlan40
+ ip address 192.168.40.254 255.255.255.0
+ no shutdown
+exit
+ip route 0.0.0.0 0.0.0.0 10.3.2.1
+
+! ===== SW1 =====
+hostname SW1
+vlan 30
+exit
+interface GigabitEthernet1/0/24
+ switchport mode trunk
+ ip dhcp snooping trust
+ ip arp inspection trust
+ no shutdown
+exit
+interface range GigabitEthernet1/0/1 - 20
+ switchport mode access
+ switchport access vlan 30
+ ip dhcp snooping limit rate 10
+ no shutdown
+exit
+ip dhcp snooping
+ip dhcp snooping vlan 30
+no ip dhcp snooping information option
+ip arp inspection vlan 30
+
+! ===== SW2 =====
+hostname SW2
+vlan 40
+exit
+interface GigabitEthernet1/0/24
+ switchport mode trunk
+ no shutdown
+exit
+interface GigabitEthernet1/0/5
+ switchport mode access
+ switchport access vlan 40
+ no shutdown
+exit
+
+ASSUMPTIONS
+- FW1 E1/1 (to DSW1) = inside/100; E1/2 (to R1) = nameif "server"/50. Relayed DHCP goes higher->lower security, so no ACL on FW1 (proven on rack). No dhcprelay on the ASA: DSW1 SVI is the relay agent, the ASA only routes the unicast.
+- DSW1-FW1 link 10.3.2.0/30 chosen (sheet gives no address). DSW1 default route to FW1 lets DSW1 reach R1; R1 only needs the return route to 192.168.30.0/27.
+- E1/1 is routed by default on FPR-1010; E1/2-E1/8 are switchports, hence `no switchport`. Factory E1/1 "outside"/dhcp is overwritten by nameif inside + static IP. In this set Q1 must rename E1/1 before Q2 names E1/8 "outside" (see S1-Q2).
+- No DNS given, so no dns-server in the pool.
+- DHCP starvation = DHCP snooping + `ip dhcp snooping limit rate 10` on access ports (verify mac-address is on by default). ARP poisoning = DAI on VLAN 30 using the snooping bindings; uplink trusted for both.
+- `no ip dhcp snooping information option` so DSW1's relay does not drop option-82 requests with giaddr 0.
+- Security only on SW1 as the sheet says; PC-B is static on SW2 (no DAI there).

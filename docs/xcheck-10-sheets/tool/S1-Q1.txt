@@ -1,0 +1,210 @@
+##### S1-Q1 (tool copy, Rack 1D, platform real) #####
+
+(1) INPUTS
+Appendix A mode: formula (row 1, col D, ISP1)
+Appendix A resolved: edge 172.17.9.17/30, ISP 172.17.9.18, public 203.149.210.32/29, pool 203.149.210.33 - 203.149.210.37, static 203.149.210.38
+- device R1 (router)
+- device DSW1 (l3sw)
+- device FW1 (fw)
+- device SW1 (l2sw)
+- device SW2 (l2sw)
+- device PC-A (pc)
+- device PC-B (pc)
+- cable R1 G0/0/1 <-> FW1 E1/2
+- cable DSW1 G1/0/24 <-> FW1 E1/1
+- cable DSW1 G1/0/1 <-> SW1 G1/0/24
+- cable DSW1 G1/0/2 <-> SW2 G1/0/24
+- cable PC-A NIC <-> SW1 G1/0/1
+- cable PC-B NIC <-> SW2 G1/0/5
+- port range SW1 G1/0/1-20 VLAN 30 ticks: none
+- port range SW2 G1/0/5 VLAN 40 ticks: none
+- question text pasted + Detect pressed. Detect ticked: SW1 / VLAN 30 → DHCP starvation; SW1 / VLAN 30 → ARP poisoning (DAI)
+- set R1 cfg.dhcpServer = true  (tick: DHCP server for the PC VLANs)
+- table box:
+    R1 G0/0/1 10.3.3.1 /30 -
+    PC-A G1/0/1-20 DHCP /27 192.168.30.30
+    PC-B G1/0/5 192.168.40.40 /24 192.168.40.254
+- table report:
+    OK  R1 G0/0/1 10.3.3.1 /30 -  -> R1 G0/0/1 = 10.3.3.1/30
+    OK  PC-A G1/0/1-20 DHCP /27 192.168.30.30  -> VLAN 30 on SW1: DHCP, gateway 192.168.30.30 /27
+    OK  PC-B G1/0/5 192.168.40.40 /24 192.168.40.254  -> VLAN 40 on SW2: static, gateway 192.168.40.254 /24
+- pressed "Assume subnets for blank links" (1 assumed) for FW1 E1/1 - DSW1 G1/0/24 (paper: determine other IP addresses)
+
+(2) WARNINGS
+(none)
+
+Auto-added notes (Checks):
+- SW1: no ip dhcp snooping information option
+- SW1: ip dhcp snooping trust
+- SW1: ip arp inspection trust
+- DSW1: ip helper-address 10.3.3.1
+- DSW1: 1 static route
+- R1: 3 static routes
+- FW1: interface Vlan1
+- FW1: clear configure nat
+- FW1: 2 routes
+- FW1: policy-map global_policy
+
+Tool path checks (Results -> Checks): 3/3 ok
+  ok   PCs in VLAN 30 (SW1 G1/0/1-20) -> gateway 192.168.30.30: on DSW1 Vlan30
+  ok   PCs in VLAN 30 (SW1 G1/0/1-20) -> DHCP server R1 (10.3.3.1): relayed by DSW1: DSW1 → FW1 (inside → dmz) → R1
+  ok   PCs in VLAN 40 (SW2 G1/0/5) -> gateway 192.168.40.254: on DSW1 Vlan40
+
+Addressing (tool grid):
+  [VLAN 30 · 192.168.30.0/27]
+    PC ports | SW1 G1/0/1-20 | DHCP/27 | gw 192.168.30.30 | dhcp
+    DSW1 | Vlan30 | 192.168.30.30/27 | single L3 switch: SVI = the gateway
+    PC-A | – | DHCP/27 | gw 192.168.30.30 | DHCP client
+  [VLAN 40 · 192.168.40.0/24]
+    PC ports | SW2 G1/0/5 | DHCP/24 | gw 192.168.40.254 | static
+    DSW1 | Vlan40 | 192.168.40.254/24 | single L3 switch: SVI = the gateway
+    PC-B | – | 192.168.40.40/24 | gw 192.168.40.254 | typed
+  [Link FW1 – R1 · 10.3.3.0/30]
+    FW1 | E1/2 | 10.3.3.2/30 | /30 link: the other usable address
+    R1 | G0/0/1 | 10.3.3.1/30 | typed
+  [Link FW1 – DSW1 · 10.255.0.0/30]
+    FW1 | E1/1 | 10.255.0.1/30 | assumed
+    DSW1 | G1/0/24 | 10.255.0.2/30 | /30 link: the other usable address (assumed subnet)
+
+(3) CONFIGS
+! ===== SW1 =====
+enable
+configure terminal
+hostname SW1
+vlan 30
+ name VLAN30
+ exit
+vlan 40
+ name VLAN40
+ exit
+ip dhcp snooping
+ip dhcp snooping vlan 30
+no ip dhcp snooping information option
+ip arp inspection vlan 30
+interface GigabitEthernet1/0/24
+ switchport mode trunk
+ switchport trunk allowed vlan 30,40
+ ip dhcp snooping trust
+ ip arp inspection trust
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/1 - 20
+ switchport mode access
+ switchport access vlan 30
+ spanning-tree portfast
+ ip dhcp snooping limit rate 10
+ no shutdown
+ exit
+end
+
+! ===== SW2 =====
+enable
+configure terminal
+hostname SW2
+vlan 30
+ name VLAN30
+ exit
+vlan 40
+ name VLAN40
+ exit
+interface GigabitEthernet1/0/24
+ switchport mode trunk
+ switchport trunk allowed vlan 30,40
+ no shutdown
+ exit
+interface GigabitEthernet1/0/5
+ switchport mode access
+ switchport access vlan 40
+ spanning-tree portfast
+ no shutdown
+ exit
+end
+
+! ===== DSW1 =====
+enable
+configure terminal
+hostname DSW1
+ip routing
+vlan 30
+ name VLAN30
+ exit
+vlan 40
+ name VLAN40
+ exit
+interface GigabitEthernet1/0/24
+ no switchport
+ ip address 10.255.0.2 255.255.255.252
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/1 - 2
+ switchport mode trunk
+ switchport trunk allowed vlan 30,40
+ no shutdown
+ exit
+interface Vlan30
+ ip address 192.168.30.30 255.255.255.224
+ ip helper-address 10.3.3.1
+ no shutdown
+ exit
+interface Vlan40
+ ip address 192.168.40.254 255.255.255.0
+ no shutdown
+ exit
+ip route 10.3.3.0 255.255.255.252 10.255.0.1
+end
+
+! ===== R1 =====
+enable
+configure terminal
+hostname R1
+interface GigabitEthernet0/0/1
+ ip address 10.3.3.1 255.255.255.252
+ no shutdown
+ exit
+ip dhcp excluded-address 192.168.30.30
+ip dhcp pool VLAN30-POOL
+ network 192.168.30.0 255.255.255.224
+ default-router 192.168.30.30
+ exit
+ip route 10.255.0.0 255.255.255.252 10.3.3.2
+ip route 192.168.30.0 255.255.255.224 10.3.3.2
+ip route 192.168.40.0 255.255.255.0 10.3.3.2
+end
+
+! ===== FW1 =====
+enable
+configure terminal
+hostname FW1
+interface Vlan1
+ no nameif
+ no security-level
+ no ip address
+ exit
+clear configure nat
+interface Ethernet1/2
+ no switchport
+ nameif dmz
+ security-level 50
+ ip address 10.3.3.2 255.255.255.252
+ no shutdown
+ exit
+interface Ethernet1/1
+ no switchport
+ nameif inside
+ security-level 100
+ ip address 10.255.0.1 255.255.255.252
+ no shutdown
+ exit
+route inside 192.168.30.0 255.255.255.224 10.255.0.2
+route inside 192.168.40.0 255.255.255.0 10.255.0.2
+policy-map global_policy
+ class inspection_default
+  inspect icmp
+  exit
+ exit
+end
+
+(4) GAPS
+- Tool did not add same-security-traffic by itself: it names FW1 E1/2 (to R1) "inside2" level 100, same as E1/1, and the relay R1-as-DHCP-server path is not a firewall flow, so Checks shows "FW1 drops it". Fixed with the FW1 tick (config then has the line, but the tool's Checks still shows FAIL because the check ignores the manual tick) "same-security-traffic" (alternative: rename E1/2 zone to a lower level, e.g. dmz 50). Hand answer may name the zones differently.
+- Tool pitfall (not needed in the final input): a table line "PC-B G1/0/5 ..." matched SW1's range G1/0/1-20 (first switch whose range contains that port) and overwrote VLAN 30. VLAN 40 gateway was typed in the grid instead.
+- FW1 E1/1 - DSW1 G1/0/24 subnet not given by the paper: tool "Assume" button picked 10.255.0.0/30 (FW1 .1, DSW1 .2). A hand answer will likely pick a different suitable subnet.

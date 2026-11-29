@@ -1,0 +1,160 @@
+##### S2-Q2 (tool copy, Rack 1D, platform real) #####
+
+(1) INPUTS
+Appendix A mode: raw {"edge":"172.17.9.17/30","isp":"172.17.9.18","pub":"203.149.210.32/29","pool1":"203.149.210.33","pool2":"203.149.210.38","stat":""}
+Appendix A resolved: edge 172.17.9.17/30, ISP 172.17.9.18, public 203.149.210.32/29, pool 203.149.210.33 - 203.149.210.38, static 203.149.210.38
+- device DSW1 (l3sw)
+- device DSW2 (l3sw)
+- device R2 (router)
+- device ISP (isp)
+- device SW2 (l2sw)
+- device PC-B (pc)
+- cable DSW1 G1/0/13 <-> DSW2 G1/0/13
+- cable DSW2 G1/0/1 <-> R2 G0/0/1
+- cable R2 G0/0/0 <-> ISP ISP1
+- cable DSW1 G1/0/3 <-> SW2 G1/0/1
+- cable PC-B NIC <-> SW2 G1/0/3
+- port range SW2 G1/0/3-24 VLAN 20 ticks: none
+- set state.rack = {"mode":"raw","row":1,"col":"D","isp":"1","raw":{"edge":"172.17.9.17/30","isp":"172.17.9.18","pub":"203.149.210.32/29","pool1":"203.149.210.33","pool2":"203.149.210.38","stat":""}}  (Appendix A box switched to "typed" with the rack 1D ISP1 values, pool = all 6 usable)
+- table box:
+    R2 G0/0/0 Refer to Appendix A - -
+    DSW2 G1/0/1 10.2.2.10 /30 - -
+    G1/0/13 10.2.2.13 /30 - -
+    PC-B NIC 192.168.20.50 /26 192.168.20.62 8.8.8.8
+- table report:
+    OK  R2 G0/0/0 Refer to Appendix A - -  -> R2 G0/0/0: filled in automatically (Appendix A)
+    OK  DSW2 G1/0/1 10.2.2.10 /30 - -  -> DSW2 G1/0/1 = 10.2.2.10/30
+    OK  G1/0/13 10.2.2.13 /30 - -  -> DSW2 G1/0/13 = 10.2.2.13/30 — this port is not cabled yet
+    OK  PC-B NIC 192.168.20.50 /26 192.168.20.62 8.8.8.8  -> PC-B = 192.168.20.50/26
+- set state.vlans.20 = {"gw":"192.168.20.62","prefix":"26","dns":"8.8.8.8","mode":"static"}  (addressing grid, VLAN 20 row: gateway 192.168.20.62 /26, DNS 8.8.8.8, Static)
+- question text pasted + Detect pressed. Detect ticked: R2 → IP spoofing out to the Internet (ANTI-SPOOF)
+
+(2) WARNINGS
+(none)
+
+Auto-added notes (Checks):
+- DSW1: 1 static route
+- DSW2: 2 static routes
+- R2: NAT-INSIDE + PUBLIC pool (overload)
+- R2: 3 static routes
+
+Tool path checks (Results -> Checks): 2/2 ok
+  ok   PCs in VLAN 20 (SW2 G1/0/3-24) -> gateway 192.168.20.62: on DSW1 Vlan20
+  ok   PCs in VLAN 20 (SW2 G1/0/3-24) -> Internet: DSW1 → DSW2 → R2 (NAT) → ISP
+
+Addressing (tool grid):
+  [VLAN 20 · 192.168.20.0/26]
+    PC ports | SW2 G1/0/3-24 | DHCP/26 | gw 192.168.20.62 | dns 8.8.8.8 | static
+    DSW1 | Vlan20 | 192.168.20.62/26 | single L3 switch: SVI = the gateway
+    PC-B | – | 192.168.20.50/26 | gw 192.168.20.62 | typed
+  [Link DSW1 – DSW2 · 10.2.2.12/30]
+    DSW1 | G1/0/13 | 10.2.2.14/30 | /30 link: the other usable address
+    DSW2 | G1/0/13 | 10.2.2.13/30 | typed
+  [Link R2 – DSW2 · 10.2.2.8/30]
+    R2 | G0/0/1 | 10.2.2.9/30 | /30 link: the other usable address
+    DSW2 | G1/0/1 | 10.2.2.10/30 | typed
+  [ISP link (Appendix A) · 172.17.9.16/30]
+    R2 | G0/0/0 | 172.17.9.17/30 | Appendix A (typed Appendix A)
+    ISP | – | 172.17.9.18/30 | Appendix A (typed Appendix A): ISP next hop
+
+(3) CONFIGS
+! ===== SW2 =====
+enable
+configure terminal
+hostname SW2
+vlan 20
+ name VLAN20
+ exit
+interface GigabitEthernet1/0/1
+ switchport mode trunk
+ switchport trunk allowed vlan 20
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/3 - 24
+ switchport mode access
+ switchport access vlan 20
+ spanning-tree portfast
+ no shutdown
+ exit
+end
+
+! ===== DSW1 =====
+enable
+configure terminal
+hostname DSW1
+ip routing
+vlan 20
+ name VLAN20
+ exit
+interface GigabitEthernet1/0/13
+ no switchport
+ ip address 10.2.2.14 255.255.255.252
+ no shutdown
+ exit
+interface GigabitEthernet1/0/3
+ switchport mode trunk
+ switchport trunk allowed vlan 20
+ no shutdown
+ exit
+interface Vlan20
+ ip address 192.168.20.62 255.255.255.192
+ no shutdown
+ exit
+ip route 0.0.0.0 0.0.0.0 10.2.2.13
+end
+
+! ===== DSW2 =====
+enable
+configure terminal
+hostname DSW2
+ip routing
+interface GigabitEthernet1/0/1
+ no switchport
+ ip address 10.2.2.10 255.255.255.252
+ no shutdown
+ exit
+interface GigabitEthernet1/0/13
+ no switchport
+ ip address 10.2.2.13 255.255.255.252
+ no shutdown
+ exit
+ip route 0.0.0.0 0.0.0.0 10.2.2.9
+ip route 192.168.20.0 255.255.255.192 10.2.2.14
+end
+
+! ===== R2 =====
+enable
+configure terminal
+hostname R2
+ip access-list extended ANTI-SPOOF
+ 10 permit ip 10.2.2.12 0.0.0.3 any
+ 20 permit ip 10.2.2.8 0.0.0.3 any
+ 30 permit ip 192.168.20.0 0.0.0.63 any
+ 100 deny ip any any log
+ exit
+interface GigabitEthernet0/0/0
+ ip address 172.17.9.17 255.255.255.252
+ ip nat outside
+ no shutdown
+ exit
+interface GigabitEthernet0/0/1
+ ip address 10.2.2.9 255.255.255.252
+ ip nat inside
+ ip access-group ANTI-SPOOF in
+ no shutdown
+ exit
+ip access-list standard NAT-INSIDE
+ permit 10.2.2.12 0.0.0.3
+ permit 10.2.2.8 0.0.0.3
+ permit 192.168.20.0 0.0.0.63
+ exit
+ip nat pool PUBLIC 203.149.210.33 203.149.210.38 netmask 255.255.255.248
+ip nat inside source list NAT-INSIDE pool PUBLIC overload
+ip route 0.0.0.0 0.0.0.0 172.17.9.18
+ip route 10.2.2.12 255.255.255.252 10.2.2.10
+ip route 192.168.20.0 255.255.255.192 10.2.2.10
+end
+
+(4) GAPS
+- "Suitable Mask" for DSW2 G1/0/1 / G1/0/13: typed /30 by hand (the tool needs a prefix; it does not deduce one).
+- Tool default made DSW1 G1/0/13 - DSW2 G1/0/13 a trunk and auto-enabled redundancy (HSRP on VLAN 20, DSW2 as second gateway), dropping the typed 10.2.2.13 (the only hint: the table report said "G1/0/13 ... this port is not cabled yet"). Fixed by setting that cable to Routed (L3) port in the cable panel. A student who does not notice gets a wrong answer.

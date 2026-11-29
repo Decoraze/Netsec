@@ -1,0 +1,135 @@
+##### S4-Q1 (tool copy, Rack 1D, platform real) #####
+
+(1) INPUTS
+Appendix A mode: formula (row 1, col D, ISP1)
+Appendix A resolved: edge 172.17.9.17/30, ISP 172.17.9.18, public 203.149.210.32/29, pool 203.149.210.33 - 203.149.210.37, static 203.149.210.38
+- device R1 (router)
+- device SW1 (l2sw)
+- device SW2 (l2sw)
+- device PC-A (pc)
+- device PC-B (pc)
+- cable R1 G0/0/1 <-> SW1 G1/0/1
+- cable R1 G0/0/0 <-> SW2 G1/0/24
+- cable PC-A NIC <-> SW1 G1/0/2
+- cable PC-B NIC <-> SW2 G1/0/1
+- port range SW1 G1/0/2-24 VLAN 10 ticks: none
+- port range SW2 G1/0/1-23 VLAN 20 ticks: none
+- set PC-A cfg.roles.web = true  (tick: Web server)
+- set PC-A cfg.webPublic = false  (untick "Outside users can visit it" (no Internet in this question))
+- set R1 cfg.dhcpServer = true  (tick: DHCP server for the PC VLANs)
+- table box:
+    R1 G0/0/1 192.168.44.129/26
+    G0/0/0 192.168.44.193/27
+    PC-A - 192.168.44.190/26
+    PC-B - DHCP /27 192.168.44.193
+- table report:
+    OK  R1 G0/0/1 192.168.44.129/26  -> R1 G0/0/1 = 192.168.44.129/26
+    OK  G0/0/0 192.168.44.193/27  -> R1 G0/0/0 = 192.168.44.193/27
+    OK  PC-A - 192.168.44.190/26  -> PC-A = 192.168.44.190/26
+    OK  PC-B - DHCP /27 192.168.44.193  -> PC-B: DHCP client
+- set state.vlans.20 = {"gw":"192.168.44.193","prefix":"27","dns":"","mode":"dhcp"}  (addressing grid, VLAN 20 row: gateway 192.168.44.193 /27, DHCP)
+- set state.vlans.10 = {"gw":"192.168.44.129","prefix":"26","dns":"","mode":"dhcp"}  (addressing grid, VLAN 10 row: gateway 192.168.44.129 /26, DHCP (VLAN 10 also gets a DHCP pool))
+- question text pasted + Detect pressed. Detect ticked: SW2 / VLAN 20 → DHCP starvation; SW2 / VLAN 20 → MAC flooding
+- set SW2 cfg.errSec = "60"  (Switch-wide options: Auto-recover after (s) = 60 (violation stays shutdown, the default))
+
+(2) WARNINGS
+(none)
+
+Auto-added notes (Checks):
+- SW2: no ip dhcp snooping information option
+- SW2: ip dhcp snooping trust
+
+Tool path checks (Results -> Checks): 4/4 ok
+  ok   PCs in VLAN 10 (SW1 G1/0/2-24) -> gateway 192.168.44.129: on R1 G0/0/1
+  ok   PCs in VLAN 10 (SW1 G1/0/2-24) -> DHCP server R1: the gateway itself is the DHCP server
+  ok   PCs in VLAN 20 (SW2 G1/0/1-23) -> gateway 192.168.44.193: on R1 G0/0/0
+  ok   PCs in VLAN 20 (SW2 G1/0/1-23) -> DHCP server R1: the gateway itself is the DHCP server
+
+Addressing (tool grid):
+  [VLAN 10 · 192.168.44.128/26]
+    PC ports | SW1 G1/0/2-24 | DHCP/26 | gw 192.168.44.129 | dhcp
+    R1 | G0/0/1 | 192.168.44.129/26 | typed
+    PC-A | – | 192.168.44.190/26 | gw 192.168.44.129 | typed
+  [VLAN 20 · 192.168.44.192/27]
+    PC ports | SW2 G1/0/1-23 | DHCP/27 | gw 192.168.44.193 | dhcp
+    R1 | G0/0/0 | 192.168.44.193/27 | typed
+    PC-B | – | DHCP/27 | gw 192.168.44.193 | DHCP client
+
+(3) CONFIGS
+! ===== SW1 =====
+enable
+configure terminal
+hostname SW1
+vlan 10
+ name VLAN10
+ exit
+interface GigabitEthernet1/0/1
+ switchport mode access
+ switchport access vlan 10
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/2 - 24
+ switchport mode access
+ switchport access vlan 10
+ spanning-tree portfast
+ no shutdown
+ exit
+end
+
+! ===== SW2 =====
+enable
+configure terminal
+hostname SW2
+vlan 20
+ name VLAN20
+ exit
+ip dhcp snooping
+ip dhcp snooping vlan 20
+no ip dhcp snooping information option
+errdisable recovery cause psecure-violation
+errdisable recovery cause dhcp-rate-limit
+errdisable recovery interval 60
+interface GigabitEthernet1/0/24
+ switchport mode access
+ switchport access vlan 20
+ ip dhcp snooping trust
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/1 - 23
+ switchport mode access
+ switchport access vlan 20
+ spanning-tree portfast
+ switchport port-security
+ switchport port-security violation shutdown
+ ip dhcp snooping limit rate 10
+ no shutdown
+ exit
+end
+
+! ===== R1 =====
+enable
+configure terminal
+hostname R1
+interface GigabitEthernet0/0/0
+ ip address 192.168.44.193 255.255.255.224
+ no shutdown
+ exit
+interface GigabitEthernet0/0/1
+ ip address 192.168.44.129 255.255.255.192
+ no shutdown
+ exit
+ip dhcp excluded-address 192.168.44.129
+ip dhcp excluded-address 192.168.44.190
+ip dhcp pool VLAN10-POOL
+ network 192.168.44.128 255.255.255.192
+ default-router 192.168.44.129
+ exit
+ip dhcp excluded-address 192.168.44.193
+ip dhcp pool VLAN20-POOL
+ network 192.168.44.192 255.255.255.224
+ default-router 192.168.44.193
+ exit
+end
+
+(4) GAPS
+- Tool pitfall (avoided in the final input): the table line "PC-B G1/0/1-23 DHCP /27 192.168.44.193" is applied to SW1's VLAN 10 range (SW1 G1/0/2-24 also contains G1/0/2-23; applyTable takes the first switch whose range overlaps, not the switch PC-B is on). VLAN rows were typed in the grid instead. Pool start/end of the paper (192.168.44.128/26 and .192/27) are whole subnets, so the tool's network-based pools match.

@@ -58,11 +58,13 @@ function routing(C){
 function zones(C){ var st=C.st; C.zone={};
   st.devices.forEach(function(F){ if(F.type!=='fw') return; var Z=C.zone[F.id]={}, mem=[];
     Object.keys(C.mem).forEach(function(k){ if(C.mem[k].d===F) mem.push(C.mem[k]); }); mem.sort(function(a,b){return portSort(a.port,b.port);});
-    var list=mem.map(function(m){ var seenS={}, seenD={}, q=[m.seg], out=false, inner=false, web=false, atk=false, hostN=null; seenS[m.seg.id]=1; seenD[F.id]=1;
-      while(q.length){ var x=q.shift(); if(x.kind==='wan') out=true; if(x.kind==='vlan') inner=true;
-        x.members.forEach(function(mm){ if(mm.kind==='host'){ if(mm.d.type==='attacker') atk=true; else if(!serverish(mm.d)) inner=true; else { if(mm.d.cfg.roles.web) web=true; if(!hostN) hostN=mm.d.name; } }
-          if((mm.kind==='l3'||mm.kind==='routed'||mm.kind==='svi')&&!seenD[mm.d.id]){ seenD[mm.d.id]=1; if(mm.d.type!=='fw') inner=true; (C.rt[mm.d.id]?C.rt[mm.d.id].conn:[]).forEach(function(c){ if(!seenS[c.seg.id]){ seenS[c.seg.id]=1; q.push(c.seg); } }); } }); }
+    var list=mem.map(function(m){ var seenS={}, seenD={}, q=[m.seg], out=false, inner=false, pcs=false, rtN=null, web=false, atk=false, hostN=null; seenS[m.seg.id]=1; seenD[F.id]=1;
+      while(q.length){ var x=q.shift(); if(x.kind==='wan') out=true; if(x.kind==='vlan'){ inner=true; pcs=true; }
+        x.members.forEach(function(mm){ if(mm.kind==='host'){ if(mm.d.type==='attacker') atk=true; else if(!serverish(mm.d)){ inner=true; pcs=true; } else { if(mm.d.cfg.roles.web) web=true; if(!hostN) hostN=mm.d.name; } }
+          if((mm.kind==='l3'||mm.kind==='routed'||mm.kind==='svi')&&!seenD[mm.d.id]){ seenD[mm.d.id]=1; if(mm.d.type!=='fw'){ inner=true; if(!rtN) rtN=mm.d.name; } (C.rt[mm.d.id]?C.rt[mm.d.id].conn:[]).forEach(function(c){ if(!seenS[c.seg.id]){ seenS[c.seg.id]=1; q.push(c.seg); } }); } }); }
       var cls=out?'outside':inner?'inside':(atk&&!hostN)?'outside':'dmz';
+      if(cls==='inside'&&!pcs){ var others=mem.some(function(m2){ if(m2===m) return false; var q2=[m2.seg], sS={}; sS[m2.seg.id]=1; var sD={}; sD[F.id]=1; while(q2.length){ var y=q2.shift(); if(y.kind==='wan') return false; if(y.kind==='vlan') return true; for(var i=0;i<y.members.length;i++){ var m3=y.members[i]; if(m3.kind==='host'&&m3.d.type!=='attacker'&&!serverish(m3.d)) return true; if((m3.kind==='l3'||m3.kind==='routed'||m3.kind==='svi')&&!sD[m3.d.id]){ sD[m3.d.id]=1; (C.rt[m3.d.id]?C.rt[m3.d.id].conn:[]).forEach(function(c){ if(!sS[c.seg.id]){ sS[c.seg.id]=1; q2.push(c.seg); } }); } } } return false; });
+        if(others){ cls='dmz'; if(!hostN) hostN=rtN; } } /* a port that reaches only a router (e.g. R1 as DHCP server) while another port reaches the PCs: level 50, not a second inside */
       return {m:m,port:m.port,seg:m.seg,cls:cls,web:web,hostN:hostN}; });
     var taken={}, anyWeb=list.some(function(z){return z.cls==='dmz'&&z.web;}), firstDmz=true;
     function take(n){ n=n||'zone'; var b=n,i=2; while(taken[n]) n=b+(i++); taken[n]=1; return n; }
@@ -145,8 +147,15 @@ function t3ios(C,d){ var st=C.st, S=st.secrets, t=d.cfg.t3, a=t.aaa, o={pre:[],i
   if(t.ntp.mode==='client'){ o.any=true; var ns=String(t.ntp.server||'').trim()||null;
     if(!ns){ var r=C.roleIp('ntp'); if(r.length&&r[0].ip) ns=r[0].ip; }
     if(!ns){ var ms=st.devices.filter(function(x){return x!==d&&x.cfg.t3&&x.cfg.t3.ntp.mode==='master';})[0]||st.devices.filter(function(x){ return x!==d&&x.cfg.t3&&x.cfg.t3.ntp.mode==='client'&&String(x.cfg.t3.ntp.server||'').trim()&&C.rt[x.id]&&C.rt[x.id].conn.some(function(c){ return c.seg.members.some(function(m){return m.d===d;}); }); })[0]; /* a neighbour that itself syncs upstream can serve us */ if(ms){ var fh=C.firstHops(ms.id,[d.id]); if(fh.length&&C.ip[fh[0].my.key]) ns=C.ip[fh[0].my.key].ip; else { var same=null; (C.rt[ms.id]?C.rt[ms.id].conn:[]).forEach(function(c){ if(c.seg.members.some(function(m){return m.d===d;})&&C.ip[c.m.key]) same=C.ip[c.m.key].ip; }); ns=same||C.devIp(ms); } } }
-    if(t.ntp.auth) P.push('ntp authentication-key 1 md5 '+S.ntpKey,'ntp trusted-key 1','ntp authenticate');
-    P.push('ntp server'+vk+' '+(ns||'<NTP_SERVER_IP>')+(t.ntp.auth?' key 1':'')); if(!ns) C.warn('NTP client: no server IP. Set another device as NTP master, tick the NTP role on a server, or type the IP.',d.name); else o.flows.push({toIp:ns,proto:'udp',port:'ntp',what:'NTP'});
+    var nsN=ns?ip2n(ns):null, extNtp=!!(ns&&nsN!==null&&!vk&&C.edges.indexOf(d)>=0&&!C.segs.some(function(sg){ return sg.kind!=='wan'&&sg.net&&nsN>=sg.net.netn&&nsN<=sg.net.bcn; }));
+    if(extNtp){ /* Internet time source: it does not share the key, and the edge router's own ISP-link address is not translated by NAT (rack 1D, 29 Nov: ping from it fails) */
+      var inP=null; Object.keys(C.mem).forEach(function(k){ var mm=C.mem[k]; if(!inP&&mm.d===d&&mm.seg.kind!=='wan'&&mm.kind!=='mgmt'&&C.ip[k]&&C.ip[k].ip) inP=mm.port; });
+      if(t.ntp.auth) P.push('ntp authentication-key 1 md5 '+S.ntpKey,'ntp trusted-key 1');
+      if(inP) P.push('ntp source '+inP); P.push('ntp server '+ns);
+      C.note(d.name,'ntp server '+ns+' without key, ntp source '+(inP||'-'),'An Internet time source does not have your key, so '+d.name+' syncs to it unauthenticated and still serves authenticated time (key 1) to the devices behind it. ntp source sends from an inside address so NAT translates it.');
+      C.warn(d.name+': the NTP server '+ns+' is on the Internet. Check it answers: ping '+ns+' source '+(inP||'<inside port>')+', then show ntp associations.',d.name); }
+    else { if(t.ntp.auth) P.push('ntp authentication-key 1 md5 '+S.ntpKey,'ntp trusted-key 1','ntp authenticate');
+    P.push('ntp server'+vk+' '+(ns||'<NTP_SERVER_IP>')+(t.ntp.auth?' key 1':'')); } if(!ns) C.warn('NTP client: no server IP. Set another device as NTP master, tick the NTP role on a server, or type the IP.',d.name); else o.flows.push({toIp:ns,proto:'udp',port:'ntp',what:'NTP'});
     o.ver.push('show ntp status','show ntp associations'); }
   if(con.length) P.push.apply(P,['line console 0'].concat(con,[' exit']));
   if(t.ssh.on||vty.length){ var v=['line vty 0 15']; if(vty.length) v=v.concat(vty); else if(t.ssh.on&&!(a.on||t.view.on)) v.push(' login local');

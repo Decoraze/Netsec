@@ -1,0 +1,72 @@
+S4-Q2  R2 on ISP2 (no NAT) + FW1 + PC-C web server on a public address; FW1 TCP SYN flood defence; R2 anti-spoofing out
+Rack 1D (f=4): ISP2 edge 172.17.10.17/30, ISP 172.17.10.18; public 129.126.142.32/29 (usable .33-.38).
+
+ADDRESSING
+Device  Interface   IP / mask              Notes
+R2      G0/0/0      172.17.10.17/30        to ISP2 (second left-most IDxxx port)
+R2      G0/0/1      10.4.4.1/30            given; ANTI-SPOOF in
+FW1     E1/1        10.4.4.2/30            nameif outside, sec 0 (derived)
+FW1     E1/4        129.126.142.33/29      nameif dmz, sec 50 (chosen first usable)
+PC-C    NIC         129.126.142.38/29      last usable (given rule); gw 129.126.142.33
+
+! ===== R2 =====
+hostname R2
+interface GigabitEthernet0/0/0
+ ip address 172.17.10.17 255.255.255.252
+ no shutdown
+exit
+interface GigabitEthernet0/0/1
+ ip address 10.4.4.1 255.255.255.252
+ no shutdown
+exit
+ip route 0.0.0.0 0.0.0.0 172.17.10.18
+ip route 129.126.142.32 255.255.255.248 10.4.4.2
+ip access-list extended ANTI-SPOOF
+ permit ip 129.126.142.32 0.0.0.7 any
+ deny ip any any
+exit
+interface GigabitEthernet0/0/1
+ ip access-group ANTI-SPOOF in
+exit
+
+! ===== FW1 =====
+hostname FW1
+interface Ethernet1/1
+ nameif outside
+ security-level 0
+ ip address 10.4.4.2 255.255.255.252
+ no shutdown
+exit
+interface Ethernet1/4
+ no switchport
+ nameif dmz
+ security-level 50
+ ip address 129.126.142.33 255.255.255.248
+ no shutdown
+exit
+clear configure nat
+route outside 0.0.0.0 0.0.0.0 10.4.4.1
+access-list OUTSIDE-IN extended permit tcp any host 129.126.142.38 eq www
+access-group OUTSIDE-IN in interface outside
+policy-map global_policy
+ class inspection_default
+  inspect icmp
+exit
+exit
+access-list WEB-TRAFFIC extended permit tcp any host 129.126.142.38 eq www
+class-map WEB-CLASS
+ match access-list WEB-TRAFFIC
+exit
+policy-map WEB-POLICY
+ class WEB-CLASS
+  set connection embryonic-conn-max 50 per-client-embryonic-max 5
+exit
+exit
+service-policy WEB-POLICY interface outside
+
+ASSUMPTIONS
+- "Without NAT": PC-C holds the last usable public address 129.126.142.38/29; FW1's E1/4 takes .33 as gateway. `clear configure nat` removes the factory PAT on FW1; R2 has no NAT. ISP2 is assumed to route 129.126.142.32/29 to 172.17.10.17.
+- PC-C on nameif dmz/50 (keeps factory Vlan1 "inside" untouched; using "inside"/100 instead would need the Vlan1 `no nameif` block first).
+- SYN flood = embryonic limits on the www class to PC-C, on outside (proven form).
+- Anti-spoof = inbound ACL on R2 G0/0/1 permitting only the public block as source. This also drops traffic sourced from FW1's own 10.4.4.2 to the Internet (not needed by the question).
+- `inspect icmp` only for PC-C's Internet pings.

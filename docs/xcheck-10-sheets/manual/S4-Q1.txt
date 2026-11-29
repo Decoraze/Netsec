@@ -1,0 +1,79 @@
+S4-Q1  R1 gateway + DHCP server for VLAN 10 and VLAN 20 (two physical ports), web server on SW1; SW2 defences: DHCP starvation + MAC flooding, auto-recover 60 s
+Rack 1D.
+
+ADDRESSING
+Device  Interface   IP / mask              Notes
+R1      G0/0/1      192.168.44.129/26      VLAN 10 gateway, to SW1 G1/0/1
+R1      G0/0/0      192.168.44.193/27      VLAN 20 gateway, to SW2 G1/0/24
+SW1     G1/0/1      access VLAN 10         uplink to R1
+SW1     G1/0/2-24   access VLAN 10         PC-A on G1/0/2
+SW2     G1/0/24     access VLAN 20         uplink to R1
+SW2     G1/0/1-23   access VLAN 20
+PC-A    NIC         192.168.44.190/26      gw .129 (static web server)
+PC-B    NIC         DHCP .194-.222/27      gw .193
+DHCP    VLAN10 pool 192.168.44.128/26 (excl .129, .190); VLAN20 pool 192.168.44.192/27 (excl .193)
+
+! ===== R1 =====
+hostname R1
+interface GigabitEthernet0/0/1
+ ip address 192.168.44.129 255.255.255.192
+ no shutdown
+exit
+interface GigabitEthernet0/0/0
+ ip address 192.168.44.193 255.255.255.224
+ no shutdown
+exit
+ip dhcp excluded-address 192.168.44.129
+ip dhcp excluded-address 192.168.44.190
+ip dhcp excluded-address 192.168.44.193
+ip dhcp pool VLAN10
+ network 192.168.44.128 255.255.255.192
+ default-router 192.168.44.129
+exit
+ip dhcp pool VLAN20
+ network 192.168.44.192 255.255.255.224
+ default-router 192.168.44.193
+exit
+
+! ===== SW1 =====
+hostname SW1
+vlan 10
+exit
+interface range GigabitEthernet1/0/1 - 24
+ switchport mode access
+ switchport access vlan 10
+ no shutdown
+exit
+
+! ===== SW2 =====
+hostname SW2
+vlan 20
+exit
+interface GigabitEthernet1/0/24
+ switchport mode access
+ switchport access vlan 20
+ ip dhcp snooping trust
+ no shutdown
+exit
+interface range GigabitEthernet1/0/1 - 23
+ switchport mode access
+ switchport access vlan 20
+ switchport port-security
+ switchport port-security maximum 1
+ switchport port-security violation shutdown
+ ip dhcp snooping limit rate 10
+ no shutdown
+exit
+ip dhcp snooping
+ip dhcp snooping vlan 20
+no ip dhcp snooping information option
+errdisable recovery cause dhcp-rate-limit
+errdisable recovery cause psecure-violation
+errdisable recovery interval 60
+
+ASSUMPTIONS
+- R1 routes directly between its two ports (no trunk, no SVIs); SW1/SW2 uplinks are access ports in the VLAN.
+- Web server 192.168.44.190 is inside the VLAN 10 pool, so it is excluded too. No DNS given, so no dns-server.
+- Port-security max 1 with violation shutdown (both are the IOS defaults; written explicitly). MAC flooding -> psecure-violation err-disable; DHCP starvation -> dhcp-rate-limit err-disable; both recover after 60 s.
+- `no ip dhcp snooping information option` because R1 is the DHCP server directly on the segment (would drop option-82 with giaddr 0).
+- Security on SW2 only, as the sheet says.

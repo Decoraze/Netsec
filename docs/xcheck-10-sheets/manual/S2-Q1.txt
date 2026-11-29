@@ -1,0 +1,97 @@
+S2-Q1  R1 DHCP server, relay on DSW1, SW1 <-> SW2 <-> DSW1; SW1 defences: DHCP starvation + DHCP server spoofing
+Rack 1D. DSW1/SW2 shared with S2-Q2.
+
+ADDRESSING
+Device  Interface           IP / mask                 Notes
+R1      G0/0/0              10.2.1.5/29               given (subnet 10.2.1.0/29)
+DSW1    G1/0/23 (routed)    10.2.1.1/29               chosen (first usable)
+DSW1    Vlan10              192.168.10.126/25         PC-A gateway; helper -> 10.2.1.5
+DSW1    Vlan20              192.168.20.62/26          PC-B gateway
+DSW1    G1/0/3              trunk                     to SW2 G1/0/1
+SW2     G1/0/1, G1/0/2      trunk                     to DSW1 / to SW1 G1/0/2
+SW2     G1/0/3-24           access VLAN 20
+SW1     G1/0/2              trunk                     to SW2
+SW1     G1/0/3-24           access VLAN 10
+PC-A    NIC                 DHCP 192.168.10.1-.125/25 gw .126, DNS 8.8.8.8
+PC-B    NIC                 192.168.20.50/26          gw 192.168.20.62, DNS 8.8.8.8 (static)
+
+! ===== R1 =====
+hostname R1
+interface GigabitEthernet0/0/0
+ ip address 10.2.1.5 255.255.255.248
+ no shutdown
+exit
+ip route 192.168.10.0 255.255.255.128 10.2.1.1
+ip dhcp excluded-address 192.168.10.126
+ip dhcp pool VLAN10
+ network 192.168.10.0 255.255.255.128
+ default-router 192.168.10.126
+ dns-server 8.8.8.8
+exit
+
+! ===== DSW1 =====
+hostname DSW1
+ip routing
+vlan 10
+exit
+vlan 20
+exit
+interface GigabitEthernet1/0/23
+ no switchport
+ ip address 10.2.1.1 255.255.255.248
+ no shutdown
+exit
+interface GigabitEthernet1/0/3
+ switchport mode trunk
+ no shutdown
+exit
+interface Vlan10
+ ip address 192.168.10.126 255.255.255.128
+ ip helper-address 10.2.1.5
+ no shutdown
+exit
+interface Vlan20
+ ip address 192.168.20.62 255.255.255.192
+ no shutdown
+exit
+
+! ===== SW2 =====
+hostname SW2
+vlan 10
+exit
+vlan 20
+exit
+interface range GigabitEthernet1/0/1 - 2
+ switchport mode trunk
+ no shutdown
+exit
+interface range GigabitEthernet1/0/3 - 24
+ switchport mode access
+ switchport access vlan 20
+ no shutdown
+exit
+
+! ===== SW1 =====
+hostname SW1
+vlan 10
+exit
+interface GigabitEthernet1/0/2
+ switchport mode trunk
+ ip dhcp snooping trust
+ no shutdown
+exit
+interface range GigabitEthernet1/0/3 - 24
+ switchport mode access
+ switchport access vlan 10
+ ip dhcp snooping limit rate 10
+ no shutdown
+exit
+ip dhcp snooping
+ip dhcp snooping vlan 10
+no ip dhcp snooping information option
+
+ASSUMPTIONS
+- DSW1 G1/0/23 = 10.2.1.1/29 (any free host in 10.2.1.0/29 works). No default route on DSW1 for Q1 (R1 is directly connected); Q2 adds the default towards DSW2.
+- Gateways (SVIs) on DSW1; SW2 carries VLAN 10 between SW1 and DSW1, so SW2 needs VLAN 10 and both trunks.
+- Only VLAN 10 uses DHCP (PC-B static), so one pool and helper only on Vlan10.
+- Starvation = snooping + limit rate 10 on access ports; spoofed DHCP server = snooping with only the uplink G1/0/2 trusted. Defences on SW1 only (the sheet's DHCP clients); unsure whether a marker also wants snooping on SW2 (PC-B is static, VLAN 20 has no DHCP).

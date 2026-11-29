@@ -1,0 +1,301 @@
+##### S1-combined (tool copy, Rack 1D, platform real) #####
+
+(1) INPUTS
+Appendix A mode: formula (row 1, col D, ISP1)
+Appendix A resolved: edge 172.17.9.17/30, ISP 172.17.9.18, public 203.149.210.32/29, pool 203.149.210.33 - 203.149.210.37, static 203.149.210.38
+- device R1 (router)
+- device DSW1 (l3sw)
+- device FW1 (fw)
+- device SW1 (l2sw)
+- device SW2 (l2sw)
+- device PC-A (pc)
+- device PC-B (pc)
+- device R2 (router)
+- device ISP (isp)
+- device PC-C (pc)
+- device Attacker (attacker)
+- cable R1 G0/0/1 <-> FW1 E1/2
+- cable DSW1 G1/0/24 <-> FW1 E1/1
+- cable DSW1 G1/0/1 <-> SW1 G1/0/24
+- cable DSW1 G1/0/2 <-> SW2 G1/0/24
+- cable PC-A NIC <-> SW1 G1/0/1
+- cable PC-B NIC <-> SW2 G1/0/5
+- cable FW1 E1/8 <-> R2 G0/0/1
+- cable R2 G0/0/0 <-> ISP ISP1
+- cable FW1 E1/6 <-> PC-C NIC
+- cable Attacker NIC <-> ISP ISP2
+- port range SW1 G1/0/1-20 VLAN 30 ticks: none
+- port range SW2 G1/0/5 VLAN 40 ticks: none
+- set R1 cfg.dhcpServer = true
+- set PC-C cfg.roles.web = true
+- table box:
+    R1 G0/0/1 10.3.3.1 /30 -
+    PC-A G1/0/1-20 DHCP /27 192.168.30.30
+    PC-B NIC 192.168.40.40 /24 192.168.40.254
+    R2 G0/0/0 Refer Appendix A
+    G0/0/1 Suitable IP
+    FW1 E1/8 172.16.8.2/30
+    E1/6 Suitable IP
+    PC-C - 192.168.60.100/26
+- table report:
+    OK  R1 G0/0/1 10.3.3.1 /30 -  -> R1 G0/0/1 = 10.3.3.1/30
+    OK  PC-A G1/0/1-20 DHCP /27 192.168.30.30  -> VLAN 30 on SW1: DHCP, gateway 192.168.30.30 /27
+    OK  PC-B NIC 192.168.40.40 /24 192.168.40.254  -> PC-B = 192.168.40.40/24
+    OK  R2 G0/0/0 Refer Appendix A  -> R2 G0/0/0: filled in automatically (Appendix A)
+    OK  G0/0/1 Suitable IP  -> R2 G0/0/1: filled in automatically (suitable IP)
+    OK  FW1 E1/8 172.16.8.2/30  -> FW1 E1/8 = 172.16.8.2/30
+    OK  E1/6 Suitable IP  -> FW1 E1/6: filled in automatically (suitable IP)
+    OK  PC-C - 192.168.60.100/26  -> PC-C = 192.168.60.100/26
+- set state.vlans.40 = {"gw":"192.168.40.254","prefix":"24","dns":"","mode":"static"}
+- question text pasted + Detect pressed. Detect ticked: SW1 / VLAN 30 → DHCP starvation; SW1 / VLAN 30 → ARP poisoning (DAI)
+- question text pasted + Detect pressed. Detect ticked: FW1 → Ping sweep / port scan defence
+- Assume pressed (1)
+- set FW1 cfg.sameSec = true
+
+(2) WARNINGS
+(none)
+
+Auto-added notes (Checks):
+- SW1: no ip dhcp snooping information option
+- SW1: ip dhcp snooping trust
+- SW1: ip arp inspection trust
+- DSW1: ip helper-address 10.3.3.1
+- DSW1: 1 static route
+- R1: 1 static route
+- FW1: interface Vlan1
+- FW1: clear configure nat
+- FW1: 3 routes
+- FW1: access-list OUTSIDE-IN extended permit tcp any host 192.168.60.100 eq www
+- FW1: policy-map global_policy
+- R2: NAT-INSIDE + PUBLIC pool (overload)
+- R2: ip nat inside source static 192.168.60.100 203.149.210.38
+- R2: 6 static routes
+
+Tool path checks (Results -> Checks): 7/8 ok
+  ok   PCs in VLAN 30 (SW1 G1/0/1-20) -> gateway 192.168.30.30: on DSW1 Vlan30
+  FAIL PCs in VLAN 30 (SW1 G1/0/1-20) -> DHCP server R1 (10.3.3.1): FW1 drops it: inside and inside2 have the same security level
+  ok   PCs in VLAN 30 (SW1 G1/0/1-20) -> Internet: DSW1 → FW1 (inside → outside) → R2 (NAT) → ISP
+  ok   PCs in VLAN 40 (SW2 G1/0/5) -> gateway 192.168.40.254: on DSW1 Vlan40
+  ok   PCs in VLAN 40 (SW2 G1/0/5) -> Internet: DSW1 → FW1 (inside → outside) → R2 (NAT) → ISP
+  ok   PC-C -> gateway 192.168.60.65: on FW1 E1/6
+  ok   PC-C -> Internet: FW1 (dmz → outside) → R2 (NAT) → ISP
+  ok   Internet -> web server PC-C: http://203.149.210.38 → R2 (static NAT to 192.168.60.100) → FW1 → PC-C
+
+Addressing (tool grid):
+  [VLAN 30 · 192.168.30.0/27]
+    PC ports | SW1 G1/0/1-20 | DHCP/27 | gw 192.168.30.30 | dhcp
+    DSW1 | Vlan30 | 192.168.30.30/27 | single L3 switch: SVI = the gateway
+    PC-A | – | DHCP/27 | gw 192.168.30.30 | DHCP client
+  [VLAN 40 · 192.168.40.0/24]
+    PC ports | SW2 G1/0/5 | DHCP/24 | gw 192.168.40.254 | static
+    DSW1 | Vlan40 | 192.168.40.254/24 | single L3 switch: SVI = the gateway
+    PC-B | – | 192.168.40.40/24 | gw 192.168.40.254 | typed
+  [Link FW1 – R1 · 10.3.3.0/30]
+    FW1 | E1/2 | 10.3.3.2/30 | /30 link: the other usable address
+    R1 | G0/0/1 | 10.3.3.1/30 | typed
+  [Link FW1 – DSW1 · 10.255.0.0/30]
+    FW1 | E1/1 | 10.255.0.1/30 | assumed
+    DSW1 | G1/0/24 | 10.255.0.2/30 | /30 link: the other usable address (assumed subnet)
+  [Link FW1 – R2 · 172.16.8.0/30]
+    FW1 | E1/8 | 172.16.8.2/30 | typed
+    R2 | G0/0/1 | 172.16.8.1/30 | /30 link: the other usable address
+  [Link FW1 – PC-C · 192.168.60.64/26]
+    FW1 | E1/6 | 192.168.60.65/26 | first usable (gateway for the hosts)
+    PC-C | – | 192.168.60.100/26 | gw 192.168.60.65 | typed
+  [ISP link (Appendix A) · 172.17.9.16/30]
+    R2 | G0/0/0 | 172.17.9.17/30 | Appendix A (rack 1D)
+    ISP | – | 172.17.9.18/30 | Appendix A (rack 1D): ISP next hop
+  [ISP link (Appendix A)]
+    Attacker | –
+    ISP | –
+
+(3) CONFIGS
+! ===== SW1 =====
+enable
+configure terminal
+hostname SW1
+vlan 30
+ name VLAN30
+ exit
+vlan 40
+ name VLAN40
+ exit
+ip dhcp snooping
+ip dhcp snooping vlan 30
+no ip dhcp snooping information option
+ip arp inspection vlan 30
+interface GigabitEthernet1/0/24
+ switchport mode trunk
+ switchport trunk allowed vlan 30,40
+ ip dhcp snooping trust
+ ip arp inspection trust
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/1 - 20
+ switchport mode access
+ switchport access vlan 30
+ spanning-tree portfast
+ ip dhcp snooping limit rate 10
+ no shutdown
+ exit
+end
+
+! ===== SW2 =====
+enable
+configure terminal
+hostname SW2
+vlan 30
+ name VLAN30
+ exit
+vlan 40
+ name VLAN40
+ exit
+interface GigabitEthernet1/0/24
+ switchport mode trunk
+ switchport trunk allowed vlan 30,40
+ no shutdown
+ exit
+interface GigabitEthernet1/0/5
+ switchport mode access
+ switchport access vlan 40
+ spanning-tree portfast
+ no shutdown
+ exit
+end
+
+! ===== DSW1 =====
+enable
+configure terminal
+hostname DSW1
+ip routing
+vlan 30
+ name VLAN30
+ exit
+vlan 40
+ name VLAN40
+ exit
+interface GigabitEthernet1/0/24
+ no switchport
+ ip address 10.255.0.2 255.255.255.252
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/1 - 2
+ switchport mode trunk
+ switchport trunk allowed vlan 30,40
+ no shutdown
+ exit
+interface Vlan30
+ ip address 192.168.30.30 255.255.255.224
+ ip helper-address 10.3.3.1
+ no shutdown
+ exit
+interface Vlan40
+ ip address 192.168.40.254 255.255.255.0
+ no shutdown
+ exit
+ip route 0.0.0.0 0.0.0.0 10.255.0.1
+end
+
+! ===== R1 =====
+enable
+configure terminal
+hostname R1
+interface GigabitEthernet0/0/1
+ ip address 10.3.3.1 255.255.255.252
+ no shutdown
+ exit
+ip dhcp excluded-address 192.168.30.30
+ip dhcp pool VLAN30-POOL
+ network 192.168.30.0 255.255.255.224
+ default-router 192.168.30.30
+ exit
+ip route 0.0.0.0 0.0.0.0 10.3.3.2
+end
+
+! ===== FW1 =====
+enable
+configure terminal
+hostname FW1
+interface Vlan1
+ no nameif
+ no security-level
+ no ip address
+ exit
+clear configure nat
+interface Ethernet1/8
+ no switchport
+ nameif outside
+ security-level 0
+ ip address 172.16.8.2 255.255.255.252
+ no shutdown
+ exit
+interface Ethernet1/6
+ no switchport
+ nameif dmz
+ security-level 50
+ ip address 192.168.60.65 255.255.255.192
+ no shutdown
+ exit
+interface Ethernet1/1
+ no switchport
+ nameif inside
+ security-level 100
+ ip address 10.255.0.1 255.255.255.252
+ no shutdown
+ exit
+interface Ethernet1/2
+ no switchport
+ nameif inside2
+ security-level 100
+ ip address 10.3.3.2 255.255.255.252
+ no shutdown
+ exit
+same-security-traffic permit inter-interface
+route outside 0.0.0.0 0.0.0.0 172.16.8.1
+route inside 192.168.30.0 255.255.255.224 10.255.0.2
+route inside 192.168.40.0 255.255.255.0 10.255.0.2
+access-list OUTSIDE-IN extended permit tcp any host 192.168.60.100 eq www
+access-group OUTSIDE-IN in interface outside
+icmp deny any outside
+policy-map global_policy
+ class inspection_default
+  inspect icmp
+  exit
+ exit
+end
+
+! ===== R2 =====
+enable
+configure terminal
+hostname R2
+interface GigabitEthernet0/0/0
+ ip address 172.17.9.17 255.255.255.252
+ ip nat outside
+ no shutdown
+ exit
+interface GigabitEthernet0/0/1
+ ip address 172.16.8.1 255.255.255.252
+ ip nat inside
+ no shutdown
+ exit
+ip access-list standard NAT-INSIDE
+ permit 192.168.60.64 0.0.0.63
+ permit 10.3.3.0 0.0.0.3
+ permit 10.255.0.0 0.0.0.3
+ permit 172.16.8.0 0.0.0.3
+ permit 192.168.30.0 0.0.0.31
+ permit 192.168.40.0 0.0.0.255
+ exit
+ip nat pool PUBLIC 203.149.210.33 203.149.210.37 netmask 255.255.255.248
+ip nat inside source list NAT-INSIDE pool PUBLIC overload
+ip nat inside source static 192.168.60.100 203.149.210.38
+ip route 0.0.0.0 0.0.0.0 172.17.9.18
+ip route 192.168.60.64 255.255.255.192 172.16.8.2
+ip route 10.3.3.0 255.255.255.252 172.16.8.2
+ip route 10.255.0.0 255.255.255.252 172.16.8.2
+ip route 192.168.30.0 255.255.255.224 172.16.8.2
+ip route 192.168.40.0 255.255.255.0 172.16.8.2
+end
+
+(4) GAPS
+(none)

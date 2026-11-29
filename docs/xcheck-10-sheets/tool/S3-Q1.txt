@@ -1,0 +1,173 @@
+##### S3-Q1 (tool copy, Rack 1D, platform real) #####
+
+(1) INPUTS
+Appendix A mode: formula (row 1, col D, ISP1)
+Appendix A resolved: edge 172.17.9.17/30, ISP 172.17.9.18, public 203.149.210.32/29, pool 203.149.210.33 - 203.149.210.37, static 203.149.210.38
+- device R1 (router)
+- device DSW1 (l3sw)
+- device DSW2 (l3sw)
+- device SW1 (l2sw)
+- device PC-A (pc)
+- cable R1 G0/0/0 <-> DSW1 G1/0/24
+- cable R1 G0/0/1 <-> DSW2 G1/0/24
+- cable DSW1 G1/0/11 <-> SW1 G1/0/23
+- cable DSW2 G1/0/12 <-> SW1 G1/0/24
+- cable PC-A NIC <-> SW1 G1/0/1
+- port range SW1 G1/0/1-22 VLAN 50 ticks: none
+- set R1 cfg.dhcpServer = true  (tick: DHCP server for the PC VLANs)
+- table box:
+    R1 G0/0/0 10.50.1.1 /29 - -
+    G0/0/1 10.50.2.1 /29 - -
+    PC-A G1/0/1-22 DHCP /26 192.168.50.65 8.8.8.8
+- table report:
+    OK  R1 G0/0/0 10.50.1.1 /29 - -  -> R1 G0/0/0 = 10.50.1.1/29
+    OK  G0/0/1 10.50.2.1 /29 - -  -> R1 G0/0/1 = 10.50.2.1/29
+    OK  PC-A G1/0/1-22 DHCP /26 192.168.50.65 8.8.8.8  -> VLAN 50 on SW1: DHCP, gateway 192.168.50.65 /26, DNS 8.8.8.8
+- question text pasted + Detect pressed. Detect ticked: SW1 / VLAN 50 → DHCP starvation; SW1 / VLAN 50 → STP / BPDU guard
+- Redundancy left on Auto (detected: yes). Cable-pull tracking NOT ticked (paper: "one distribution switch is down", not a cable pull).
+
+(2) WARNINGS
+(none)
+
+Auto-added notes (Checks):
+- SW1: no ip dhcp snooping information option
+- SW1: ip dhcp snooping trust
+- DSW1: ip helper-address 10.50.1.1
+- DSW1: 2 static routes
+- DSW2: ip helper-address 10.50.2.1
+- DSW2: 2 static routes
+- R1: 2 static routes
+- Topology: Redundancy: rapid-pvst + STP root + HSRP
+
+Tool path checks (Results -> Checks): 2/2 ok
+  ok   PCs in VLAN 50 (SW1 G1/0/1-22) -> gateway 192.168.50.65: HSRP virtual IP on DSW1 and DSW2 (DSW1 active)
+  ok   PCs in VLAN 50 (SW1 G1/0/1-22) -> DHCP server R1 (10.50.1.1): relayed by DSW1 / DSW2: DSW1 → R1
+
+Addressing (tool grid):
+  [VLAN 50 · 192.168.50.64/26]
+    PC ports | SW1 G1/0/1-22 | DHCP/26 | gw 192.168.50.65 | dns 8.8.8.8 | dhcp
+    DSW1 | Vlan50 | 192.168.50.66/26 | HSRP: gateway 192.168.50.65 is the virtual IP, DSW1 = gateway + 1
+    DSW2 | Vlan50 | 192.168.50.67/26 | HSRP: gateway 192.168.50.65 is the virtual IP, DSW2 = gateway + 2
+    PC-A | – | DHCP/26 | gw 192.168.50.65 | DHCP client
+  [Link R1 – DSW1 · 10.50.1.0/29]
+    R1 | G0/0/0 | 10.50.1.1/29 | typed
+    DSW1 | G1/0/24 | 10.50.1.2/29 | next free address on the shared segment
+  [Link R1 – DSW2 · 10.50.2.0/29]
+    R1 | G0/0/1 | 10.50.2.1/29 | typed
+    DSW2 | G1/0/24 | 10.50.2.2/29 | next free address on the shared segment
+
+(3) CONFIGS
+! ===== SW1 =====
+enable
+configure terminal
+hostname SW1
+spanning-tree mode rapid-pvst
+vlan 50
+ name VLAN50
+ exit
+ip dhcp snooping
+ip dhcp snooping vlan 50
+no ip dhcp snooping information option
+interface range GigabitEthernet1/0/23 - 24
+ switchport mode trunk
+ switchport trunk allowed vlan 50
+ ip dhcp snooping trust
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/1 - 22
+ switchport mode access
+ switchport access vlan 50
+ spanning-tree portfast
+ spanning-tree bpduguard enable
+ ip dhcp snooping limit rate 10
+ no shutdown
+ exit
+end
+
+! ===== DSW1 =====
+enable
+configure terminal
+hostname DSW1
+ip routing
+spanning-tree mode rapid-pvst
+vlan 50
+ name VLAN50
+ exit
+spanning-tree vlan 50 root primary
+interface GigabitEthernet1/0/24
+ no switchport
+ ip address 10.50.1.2 255.255.255.248
+ no shutdown
+ exit
+interface GigabitEthernet1/0/11
+ switchport mode trunk
+ switchport trunk allowed vlan 50
+ no shutdown
+ exit
+interface Vlan50
+ ip address 192.168.50.66 255.255.255.192
+ ip helper-address 10.50.1.1
+ standby 50 ip 192.168.50.65
+ standby 50 priority 110
+ standby 50 preempt
+ no shutdown
+ exit
+ip route 10.50.2.0 255.255.255.248 192.168.50.67
+ip route 10.50.2.0 255.255.255.248 10.50.1.1
+end
+
+! ===== DSW2 =====
+enable
+configure terminal
+hostname DSW2
+ip routing
+spanning-tree mode rapid-pvst
+vlan 50
+ name VLAN50
+ exit
+spanning-tree vlan 50 root secondary
+interface GigabitEthernet1/0/24
+ no switchport
+ ip address 10.50.2.2 255.255.255.248
+ no shutdown
+ exit
+interface GigabitEthernet1/0/12
+ switchport mode trunk
+ switchport trunk allowed vlan 50
+ no shutdown
+ exit
+interface Vlan50
+ ip address 192.168.50.67 255.255.255.192
+ ip helper-address 10.50.2.1
+ standby 50 ip 192.168.50.65
+ standby 50 preempt
+ no shutdown
+ exit
+ip route 10.50.1.0 255.255.255.248 192.168.50.66
+ip route 10.50.1.0 255.255.255.248 10.50.2.1
+end
+
+! ===== R1 =====
+enable
+configure terminal
+hostname R1
+interface GigabitEthernet0/0/0
+ ip address 10.50.1.1 255.255.255.248
+ no shutdown
+ exit
+interface GigabitEthernet0/0/1
+ ip address 10.50.2.1 255.255.255.248
+ no shutdown
+ exit
+ip dhcp excluded-address 192.168.50.65 192.168.50.67
+ip dhcp pool VLAN50-POOL
+ network 192.168.50.64 255.255.255.192
+ default-router 192.168.50.65
+ dns-server 8.8.8.8
+ exit
+ip route 192.168.50.64 255.255.255.192 10.50.1.2
+ip route 192.168.50.64 255.255.255.192 10.50.2.2
+end
+
+(4) GAPS
+(none)

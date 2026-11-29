@@ -1,0 +1,98 @@
+S2-Q2  R2 on ISP1 with NAT pool overload (all usable), DSW2, DSW1 (shared), SW2; R2 defence: IP spoofing out
+Rack 1D (f=4): ISP1 edge 172.17.9.17/30, ISP 172.17.9.18; public 203.149.210.32/29 (usable .33-.38).
+
+ADDRESSING
+Device  Interface           IP / mask              Notes
+R2      G0/0/0              172.17.9.17/30         ip nat outside
+R2      G0/0/1              10.2.2.9/30            ip nat inside, ANTI-SPOOF in (derived: 10.2.2.8/30)
+DSW2    G1/0/1 (routed)     10.2.2.10/30           given; suitable mask /30
+DSW2    G1/0/13 (routed)    10.2.2.13/30           given; suitable mask /30 (10.2.2.12/30)
+DSW1    G1/0/13 (routed)    10.2.2.14/30           derived
+DSW1    Vlan20              192.168.20.62/26       PC-B gateway
+DSW1    G1/0/3              trunk                  to SW2 G1/0/1
+SW2     G1/0/3-24           access VLAN 20
+PC-B    NIC                 192.168.20.50/26       gw .62, DNS 8.8.8.8
+
+! ===== R2 =====
+hostname R2
+interface GigabitEthernet0/0/0
+ ip address 172.17.9.17 255.255.255.252
+ ip nat outside
+ no shutdown
+exit
+interface GigabitEthernet0/0/1
+ ip address 10.2.2.9 255.255.255.252
+ ip nat inside
+ no shutdown
+exit
+ip route 0.0.0.0 0.0.0.0 172.17.9.18
+ip route 192.168.20.0 255.255.255.192 10.2.2.10
+ip access-list standard NAT-INSIDE
+ permit 192.168.20.0 0.0.0.63
+exit
+ip nat pool PUBLIC 203.149.210.33 203.149.210.38 netmask 255.255.255.248
+ip nat inside source list NAT-INSIDE pool PUBLIC overload
+ip access-list extended ANTI-SPOOF
+ permit ip 192.168.20.0 0.0.0.63 any
+ deny ip any any
+exit
+interface GigabitEthernet0/0/1
+ ip access-group ANTI-SPOOF in
+exit
+
+! ===== DSW2 =====
+hostname DSW2
+ip routing
+interface GigabitEthernet1/0/1
+ no switchport
+ ip address 10.2.2.10 255.255.255.252
+ no shutdown
+exit
+interface GigabitEthernet1/0/13
+ no switchport
+ ip address 10.2.2.13 255.255.255.252
+ no shutdown
+exit
+ip route 0.0.0.0 0.0.0.0 10.2.2.9
+ip route 192.168.20.0 255.255.255.192 10.2.2.14
+
+! ===== DSW1 =====
+hostname DSW1
+ip routing
+vlan 20
+exit
+interface GigabitEthernet1/0/13
+ no switchport
+ ip address 10.2.2.14 255.255.255.252
+ no shutdown
+exit
+interface GigabitEthernet1/0/3
+ switchport mode trunk
+ no shutdown
+exit
+interface Vlan20
+ ip address 192.168.20.62 255.255.255.192
+ no shutdown
+exit
+ip route 0.0.0.0 0.0.0.0 10.2.2.13
+
+! ===== SW2 =====
+hostname SW2
+vlan 20
+exit
+interface GigabitEthernet1/0/1
+ switchport mode trunk
+ no shutdown
+exit
+interface range GigabitEthernet1/0/3 - 24
+ switchport mode access
+ switchport access vlan 20
+ no shutdown
+exit
+
+ASSUMPTIONS
+- 10.2.2.10 and 10.2.2.13 sit in different /30s (10.2.2.8/30 and 10.2.2.12/30), so R2 G0/0/1 = .9, DSW1 G1/0/13 = .14.
+- "All the usable addresses" = pool 203.149.210.33-.38. No static NAT (no web server in this question).
+- NAT-INSIDE and ANTI-SPOOF cover only PC-B's subnet 192.168.20.0/26 (the question's only Internet user). If VLAN 10 (S2-Q1) should also surf, add 192.168.10.0 0.0.0.127 to both and a matching route on R2 and DSW2.
+- DSW1/SW2 blocks repeat the S2-Q1 pieces Q2 needs (VLAN 20, SVI, trunk) in case Q2 is done first; re-entering them after Q1 is harmless. SW1 G1/0/2 trunk on SW2 is from Q1 and not needed here.
+- Anti-spoofing as an inbound ACL on R2's inside interface (permit legitimate inside source, deny rest), applied before NAT.

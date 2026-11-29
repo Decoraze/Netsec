@@ -1,0 +1,98 @@
+S3-Q2  R2 (ISP1) + FW1 + PC-B web server + PC-C inside; NAT on R2 (pool + static); NTP with auth; FW1 Slowloris defence
+Rack 1D (f=4): ISP1 edge 172.17.9.17/30, ISP 172.17.9.18; public 203.149.210.32/29.
+
+ADDRESSING
+Device  Interface   IP / mask              Notes
+R2      G0/0/0      172.17.9.17/30         ip nat outside; default -> 172.17.9.18
+R2      G0/0/1      192.168.90.1/30        ip nat inside (derived)
+FW1     E1/1        192.168.90.2/30        nameif outside, sec 0 (given)
+FW1     E1/2        172.16.20.1/28         nameif dmz, sec 50 (chosen first usable)
+FW1     E1/3        172.16.30.1/24         nameif inside, sec 100 (chosen first usable)
+PC-B    NIC         172.16.20.10/28        gw 172.16.20.1  (web server)
+PC-C    NIC         172.16.30.100/24       gw 172.16.30.1
+Public  NAT pool PUBLIC 203.149.210.33-.37 overload; static 172.16.20.10 <-> 203.149.210.38
+NTP     R2 <- 216.239.35.0 (time.google.com); FW1 <- R2 192.168.90.1 key 1 (NETSEC2217)
+
+! ===== R2 =====
+hostname R2
+interface GigabitEthernet0/0/0
+ ip address 172.17.9.17 255.255.255.252
+ ip nat outside
+ no shutdown
+exit
+interface GigabitEthernet0/0/1
+ ip address 192.168.90.1 255.255.255.252
+ ip nat inside
+ no shutdown
+exit
+ip route 0.0.0.0 0.0.0.0 172.17.9.18
+ip route 172.16.20.0 255.255.255.240 192.168.90.2
+ip route 172.16.30.0 255.255.255.0 192.168.90.2
+ip access-list standard NAT-INSIDE
+ permit 172.16.20.0 0.0.0.15
+ permit 172.16.30.0 0.0.0.255
+exit
+ip nat pool PUBLIC 203.149.210.33 203.149.210.37 netmask 255.255.255.248
+ip nat inside source list NAT-INSIDE pool PUBLIC overload
+ip nat inside source static 172.16.20.10 203.149.210.38
+ntp authentication-key 1 md5 NETSEC2217
+ntp trusted-key 1
+ntp server 216.239.35.0
+
+! ===== FW1 =====
+hostname FW1
+interface Vlan1
+ no nameif
+ no security-level
+ no ip address
+exit
+interface Ethernet1/1
+ nameif outside
+ security-level 0
+ ip address 192.168.90.2 255.255.255.252
+ no shutdown
+exit
+interface Ethernet1/2
+ no switchport
+ nameif dmz
+ security-level 50
+ ip address 172.16.20.1 255.255.255.240
+ no shutdown
+exit
+interface Ethernet1/3
+ no switchport
+ nameif inside
+ security-level 100
+ ip address 172.16.30.1 255.255.255.0
+ no shutdown
+exit
+clear configure nat
+route outside 0.0.0.0 0.0.0.0 192.168.90.1
+access-list OUTSIDE-IN extended permit tcp any host 172.16.20.10 eq www
+access-group OUTSIDE-IN in interface outside
+policy-map global_policy
+ class inspection_default
+  inspect icmp
+exit
+exit
+access-list WEB-TRAFFIC extended permit tcp any host 172.16.20.10 eq www
+class-map WEB-CLASS
+ match access-list WEB-TRAFFIC
+exit
+policy-map WEB-POLICY
+ class WEB-CLASS
+  set connection conn-max 100 per-client-max 5
+exit
+exit
+service-policy WEB-POLICY interface outside
+ntp authentication-key 1 md5 NETSEC2217
+ntp trusted-key 1
+ntp authenticate
+ntp server 192.168.90.1 key 1 source outside
+
+ASSUMPTIONS
+- NAT on R2; FW1 routes only (`clear configure nat`), so FW1 ACLs use the real 172.16.20.10. Pool .33-.37, static .38 (default convention).
+- FW1 E1/2/E1/3 = first usable of each subnet. PC-B (published server) on dmz/50, PC-C on inside/100 (needs the Vlan1 name freed first).
+- Internet NTP source = 216.239.35.0 (time.google.com) — sheet says only "suitable Internet time source". A public server cannot share key NETSEC2217, so R2 does NOT get `ntp authenticate` (it would then refuse the unauthenticated public server); R2 still holds key 1 as trusted and answers FW1's keyed requests. FW1 has the full authenticated client set. Unsure whether the expected answer adds `ntp authenticate` on R2 too.
+- Slowloris = per-client connection cap on the web server's www class, applied on outside (proven form).
+- `inspect icmp` only so PC-B/PC-C pings to the Internet return. No R2 edge ACL: not asked in this question.

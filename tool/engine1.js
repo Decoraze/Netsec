@@ -156,6 +156,7 @@ function analyse(st){
     if(mode==='access') return {role:'access',vlan:cv||(rg?rg.vlan:'1')};
     if(rg) return {role:'access',vlan:rg.vlan,rg:rg};
     if(isSwitch(od)){
+      if(d.type==='l3sw'&&od.type==='l3sw'){ var op=(c.a.dev===d.id&&c.a.port===port)?c.b.port:c.a.port, ta=st.addr[d.id+'|'+port], tb=st.addr[od.id+'|'+op]; if((ta&&String(ta.ip||'').trim())||(tb&&String(tb.ip||'').trim())) return {role:'routed'}; } /* an address typed on an L3-switch-to-L3-switch link means a routed link */
       if(d.type==='l2sw'&&C.transit[d.id]&&od.type==='l3sw') return {role:'access',vlan:cv||'1'};
       if(d.type==='l3sw'&&od.type==='l2sw'&&C.transit[od.id]) return {role:'routed'};
       return {role:'trunk'}; }

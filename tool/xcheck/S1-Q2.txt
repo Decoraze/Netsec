@@ -1,0 +1,118 @@
+##### S1-Q2 (tool copy, Rack 1D, platform real) #####
+
+(1) INPUTS
+Appendix A mode: formula (row 1, col D, ISP1)
+Appendix A resolved: edge 172.17.9.17/30, ISP 172.17.9.18, public 203.149.210.32/29, pool 203.149.210.33 - 203.149.210.37, static 203.149.210.38
+- device FW1 (fw)
+- device R2 (router)
+- device ISP (isp)
+- device PC-C (pc)
+- device Attacker (attacker)
+- cable FW1 E1/8 <-> R2 G0/0/1
+- cable R2 G0/0/0 <-> ISP ISP1
+- cable FW1 E1/6 <-> PC-C NIC
+- cable Attacker NIC <-> ISP ISP2
+- set PC-C cfg.roles.web = true  (tick: Web server (Outside users can visit it = on by default))
+- table box:
+    R2 G0/0/0 Refer Appendix A
+    G0/0/1 Suitable IP
+    FW1 E1/8 172.16.8.2/30
+    E1/6 Suitable IP
+    PC-C - 192.168.60.100/26
+- table report:
+    OK  R2 G0/0/0 Refer Appendix A  -> R2 G0/0/0: filled in automatically (Appendix A)
+    OK  G0/0/1 Suitable IP  -> R2 G0/0/1: filled in automatically (suitable IP)
+    OK  FW1 E1/8 172.16.8.2/30  -> FW1 E1/8 = 172.16.8.2/30
+    OK  E1/6 Suitable IP  -> FW1 E1/6: filled in automatically (suitable IP)
+    OK  PC-C - 192.168.60.100/26  -> PC-C = 192.168.60.100/26
+- question text pasted + Detect pressed. Detect ticked: FW1 → Ping sweep / port scan defence
+
+(2) WARNINGS
+(none)
+
+Auto-added notes (Checks):
+- FW1: clear configure nat
+- FW1: 1 route
+- FW1: access-list OUTSIDE-IN extended permit tcp any host 192.168.60.100 eq www
+- FW1: policy-map global_policy
+- R2: NAT-INSIDE + PUBLIC pool (overload)
+- R2: ip nat inside source static 192.168.60.100 203.149.210.38
+- R2: 2 static routes
+
+Tool path checks (Results -> Checks): 3/3 ok
+  ok   PC-C -> gateway 192.168.60.65: on FW1 E1/6
+  ok   PC-C -> Internet: FW1 (dmz → outside) → R2 (NAT) → ISP
+  ok   Internet -> web server PC-C: http://203.149.210.38 → R2 (static NAT to 192.168.60.100) → FW1 → PC-C
+
+Addressing (tool grid):
+  [Link FW1 – R2 · 172.16.8.0/30]
+    FW1 | E1/8 | 172.16.8.2/30 | typed
+    R2 | G0/0/1 | 172.16.8.1/30 | /30 link: the other usable address
+  [Link FW1 – PC-C · 192.168.60.64/26]
+    FW1 | E1/6 | 192.168.60.65/26 | first usable (gateway for the hosts)
+    PC-C | – | 192.168.60.100/26 | gw 192.168.60.65 | typed
+  [ISP link (Appendix A) · 172.17.9.16/30]
+    R2 | G0/0/0 | 172.17.9.17/30 | Appendix A (rack 1D)
+    ISP | – | 172.17.9.18/30 | Appendix A (rack 1D): ISP next hop
+  [ISP link (Appendix A)]
+    Attacker | –
+    ISP | –
+
+(3) CONFIGS
+! ===== FW1 =====
+enable
+configure terminal
+hostname FW1
+clear configure nat
+interface Ethernet1/8
+ no switchport
+ nameif outside
+ security-level 0
+ ip address 172.16.8.2 255.255.255.252
+ no shutdown
+ exit
+interface Ethernet1/6
+ no switchport
+ nameif dmz
+ security-level 50
+ ip address 192.168.60.65 255.255.255.192
+ no shutdown
+ exit
+route outside 0.0.0.0 0.0.0.0 172.16.8.1
+access-list OUTSIDE-IN extended permit tcp any host 192.168.60.100 eq www
+access-group OUTSIDE-IN in interface outside
+icmp deny any outside
+policy-map global_policy
+ class inspection_default
+  inspect icmp
+  exit
+ exit
+end
+
+! ===== R2 =====
+enable
+configure terminal
+hostname R2
+interface GigabitEthernet0/0/0
+ ip address 172.17.9.17 255.255.255.252
+ ip nat outside
+ no shutdown
+ exit
+interface GigabitEthernet0/0/1
+ ip address 172.16.8.1 255.255.255.252
+ ip nat inside
+ no shutdown
+ exit
+ip access-list standard NAT-INSIDE
+ permit 192.168.60.64 0.0.0.63
+ permit 172.16.8.0 0.0.0.3
+ exit
+ip nat pool PUBLIC 203.149.210.33 203.149.210.37 netmask 255.255.255.248
+ip nat inside source list NAT-INSIDE pool PUBLIC overload
+ip nat inside source static 192.168.60.100 203.149.210.38
+ip route 0.0.0.0 0.0.0.0 172.17.9.18
+ip route 192.168.60.64 255.255.255.192 172.16.8.2
+end
+
+(4) GAPS
+(none)

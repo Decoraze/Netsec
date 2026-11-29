@@ -1,0 +1,77 @@
+S5-Q1  Router-on-a-stick R1 (DHCP server + gateway for VLAN 10/20), SW1 access; SW1 defences: DHCP starvation + IP and MAC spoofing, auto-recover 40 s
+Rack 1D.
+
+ADDRESSING
+Device  Interface        IP / mask              Notes
+R1      G0/0/1           (no IP)                trunk to SW1 G1/0/24
+R1      G0/0/1.10        192.168.14.1/25        encapsulation dot1Q 10
+R1      G0/0/1.20        192.168.14.129/25      encapsulation dot1Q 20
+SW1     G1/0/24          trunk                  uplink
+SW1     G1/0/1-12        access VLAN 10
+SW1     G1/0/13-23       access VLAN 20
+PC-A    NIC              DHCP .2-.126/25        gw 192.168.14.1
+PC-B    NIC              DHCP .130-.254/25      gw 192.168.14.129
+
+! ===== R1 =====
+hostname R1
+interface GigabitEthernet0/0/1
+ no shutdown
+exit
+interface GigabitEthernet0/0/1.10
+ encapsulation dot1Q 10
+ ip address 192.168.14.1 255.255.255.128
+exit
+interface GigabitEthernet0/0/1.20
+ encapsulation dot1Q 20
+ ip address 192.168.14.129 255.255.255.128
+exit
+ip dhcp excluded-address 192.168.14.1
+ip dhcp excluded-address 192.168.14.129
+ip dhcp pool VLAN10
+ network 192.168.14.0 255.255.255.128
+ default-router 192.168.14.1
+exit
+ip dhcp pool VLAN20
+ network 192.168.14.128 255.255.255.128
+ default-router 192.168.14.129
+exit
+
+! ===== SW1 =====
+hostname SW1
+vlan 10
+exit
+vlan 20
+exit
+interface GigabitEthernet1/0/24
+ switchport mode trunk
+ ip dhcp snooping trust
+ no shutdown
+exit
+interface range GigabitEthernet1/0/1 - 12
+ switchport mode access
+ switchport access vlan 10
+ no shutdown
+exit
+interface range GigabitEthernet1/0/13 - 23
+ switchport mode access
+ switchport access vlan 20
+ no shutdown
+exit
+interface range GigabitEthernet1/0/1 - 23
+ switchport port-security
+ ip dhcp snooping limit rate 10
+ ip verify source mac-check
+exit
+ip dhcp snooping
+ip dhcp snooping vlan 10,20
+no ip dhcp snooping information option
+errdisable recovery cause dhcp-rate-limit
+errdisable recovery cause psecure-violation
+errdisable recovery interval 40
+
+ASSUMPTIONS
+- No DNS given, so no dns-server in the pools.
+- IP + MAC spoofing = IP Source Guard with MAC check (`ip verify source mac-check`), which needs `switchport port-security` on the port (proven). Port-security left at defaults (max 1, violation shutdown) so a spoofed/extra MAC err-disables the port.
+- Starvation = snooping + limit rate 10. Auto-recovery after 40 s for both err-disable causes (dhcp-rate-limit, psecure-violation). IPSG drops spoofed IPs without err-disabling.
+- `no ip dhcp snooping information option` because R1 serves DHCP directly (no relay).
+- Native VLAN left at 1 on the trunk; R1 has no native subinterface (not needed).

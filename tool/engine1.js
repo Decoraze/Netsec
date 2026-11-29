@@ -79,7 +79,7 @@ function t3def(){ return {
   login:{failLog:false,okLog:false,block:false,blockFor:'120',attempts:'3',within:'60',conLocal:false,pwEnc:false},
   priv:{on:false,user:'HELPDESK',level:'5',pass:'Help123',cmds:'show running-config',enLevel:false,enPass:'cisco5'},
   view:{on:false,name:'SHOWVIEW',pass:'viewpass',cmds:'all show\nping',user:'',userPass:'',superOn:false,superName:'ALLVIEWS',superPass:'superpass'},
-  ntp:{mode:'off',stratum:'3',auth:true,server:'',serveOnly:false,serveNet:''},
+  ntp:{mode:'off',stratum:'3',auth:true,upKey:false,server:'',serveOnly:false,serveNet:''},
   syslog:{on:false,level:'informational',ts:false,server:'',src:''},
   netflow:{on:false,port:'',both:false,tos:false,ifin:false,collector:'',udp:'2055',v9:true},
   vrf:{on:false,port:'',ip:'',svc:false} }; }

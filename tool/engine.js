@@ -79,7 +79,7 @@ function t3def(){ return {
   login:{failLog:false,okLog:false,block:false,blockFor:'120',attempts:'3',within:'60',conLocal:false,pwEnc:false},
   priv:{on:false,user:'HELPDESK',level:'5',pass:'Help123',cmds:'show running-config',enLevel:false,enPass:'cisco5'},
   view:{on:false,name:'SHOWVIEW',pass:'viewpass',cmds:'all show\nping',user:'',userPass:'',superOn:false,superName:'ALLVIEWS',superPass:'superpass'},
-  ntp:{mode:'off',stratum:'3',auth:true,server:'',serveOnly:false,serveNet:''},
+  ntp:{mode:'off',stratum:'3',auth:true,upKey:false,server:'',serveOnly:false,serveNet:''},
   syslog:{on:false,level:'informational',ts:false,server:'',src:''},
   netflow:{on:false,port:'',both:false,tos:false,ifin:false,collector:'',udp:'2055',v9:true},
   vrf:{on:false,port:'',ip:'',svc:false} }; }
@@ -458,7 +458,7 @@ function t3ios(C,d){ var st=C.st, S=st.secrets, t=d.cfg.t3, a=t.aaa, o={pre:[],i
   if(t.ntp.mode==='client'){ o.any=true; var ns=String(t.ntp.server||'').trim()||null;
     if(!ns){ var r=C.roleIp('ntp'); if(r.length&&r[0].ip) ns=r[0].ip; }
     if(!ns){ var ms=st.devices.filter(function(x){return x!==d&&x.cfg.t3&&x.cfg.t3.ntp.mode==='master';})[0]||st.devices.filter(function(x){ return x!==d&&x.cfg.t3&&x.cfg.t3.ntp.mode==='client'&&String(x.cfg.t3.ntp.server||'').trim()&&C.rt[x.id]&&C.rt[x.id].conn.some(function(c){ return c.seg.members.some(function(m){return m.d===d;}); }); })[0]; /* a neighbour that itself syncs upstream can serve us */ if(ms){ var fh=C.firstHops(ms.id,[d.id]); if(fh.length&&C.ip[fh[0].my.key]) ns=C.ip[fh[0].my.key].ip; else { var same=null; (C.rt[ms.id]?C.rt[ms.id].conn:[]).forEach(function(c){ if(c.seg.members.some(function(m){return m.d===d;})&&C.ip[c.m.key]) same=C.ip[c.m.key].ip; }); ns=same||C.devIp(ms); } } }
-    var nsN=ns?ip2n(ns):null, extNtp=!!(ns&&nsN!==null&&!vk&&C.edges.indexOf(d)>=0&&!C.segs.some(function(sg){ return sg.kind!=='wan'&&sg.net&&nsN>=sg.net.netn&&nsN<=sg.net.bcn; }));
+    var nsN=ns?ip2n(ns):null, extNtp=!!(ns&&nsN!==null&&!vk&&C.edges.indexOf(d)>=0&&!C.segs.some(function(sg){ return sg.kind!=='wan'&&sg.net&&nsN>=sg.net.netn&&nsN<=sg.net.bcn; })&&!(t.ntp.auth&&t.ntp.upKey));
     if(extNtp){ /* Internet time source: it does not share the key, and the edge router's own ISP-link address is not translated by NAT (rack 1D, 29 Nov: ping from it fails) */
       var inP=null; Object.keys(C.mem).forEach(function(k){ var mm=C.mem[k]; if(!inP&&mm.d===d&&mm.seg.kind!=='wan'&&mm.kind!=='mgmt'&&C.ip[k]&&C.ip[k].ip) inP=mm.port; });
       if(t.ntp.auth) P.push('ntp authentication-key 1 md5 '+S.ntpKey,'ntp trusted-key 1');

@@ -35,3 +35,8 @@ console.log(bad?('xfix: '+bad+' FAILED'):'xfix: all ok');
   // routed L3-L3 overlap warning
   { const st=E.preset('A1'); const d=E.devByName(st,'DSW1'); st.addr[d.id+'|GigabitEthernet1/0/12']={ip:'192.168.10.2',p:'24'}; const W=E.run(st).warns.map(w=>w.m).join('\n'); ok2(/routed link because an address is typed/.test(W)&&/overlaps/.test(W),'overlap warning'); }
   console.log(bad2?('xfix-review: '+bad2+' FAILED'):'xfix-review: all ok'); }
+// upstream NTP server shares the key
+{ const st=E.preset('A2'); const t=E.devByName(st,'R2').cfg.t3; Object.assign(t.ntp,{mode:'client',auth:true,server:'172.17.9.18'}); let L=E.run(st).configs.find(k=>k.name==='R2').lines;
+  const a=!L.includes('ntp authenticate')&&L.includes('ntp server 172.17.9.18'); t.ntp.upKey=true; L=E.run(st).configs.find(k=>k.name==='R2').lines;
+  const b=L.includes('ntp authenticate')&&L.includes('ntp server 172.17.9.18 key 1')&&!L.some(l=>/^ntp source/.test(l));
+  console.log(a&&b?'xfix-upkey: all ok':'xfix-upkey: FAILED '+a+' '+b); }

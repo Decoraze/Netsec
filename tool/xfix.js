@@ -13,3 +13,25 @@ const fs=require('fs'), rd=f=>fs.existsSync(V+f)?fs.readFileSync(V+f,'utf8'):'';
 // 5 edge router NTP to an Internet source: no key, ntp source inside
 { const t=rd('S3-Q2.txt'); if(t){ ok(/ntp source GigabitEthernet0\/0\/1\nntp server 172\.17\.9\.18\n/.test(t)&&/ntp server \S+ key 1 source/.test(t),'S3-Q2 NTP'); } }
 console.log(bad?('xfix: '+bad+' FAILED'):'xfix: all ok');
+// --- review fixes (29 Nov 22:50) ---
+{ let bad2=0; const ok2=(c,m)=>{ if(!c){ bad2++; console.log('FAIL',m); } };
+  function py8(opts){ const st=E.newState(); st.rack.isp='2';
+    E.addDevice(st,'fw',100,100,'FW1'); E.addDevice(st,'router',300,100,'R2'); E.addDevice(st,'isp',300,250,'ISP'); E.addDevice(st,'server',100,250,'PC-C');
+    const id=n=>E.devByName(st,n).id;
+    E.addCable(st,id('FW1'),'Ethernet1/6',id('R2'),'GigabitEthernet0/0/1'); E.addCable(st,id('R2'),'GigabitEthernet0/0/0',id('ISP'),E.hostPort(st,E.devByName(st,'ISP'))); E.addCable(st,id('FW1'),'Ethernet1/4',id('PC-C'),E.hostPort(st,E.devByName(st,'PC-C')));
+    E.devByName(st,'PC-C').cfg.roles.web=true; const r2=E.devByName(st,'R2'); r2.cfg.noNat=!!opts.noNat;
+    st.addr[id('R2')+'|GigabitEthernet0/0/1']={ip:'10.1.1.101',p:'30'}; st.addr[id('PC-C')+'|NIC']={ip:opts.pc||'129.126.142.38',p:opts.pcp||'29'};
+    if(opts.ntp){ r2.cfg.t3.ntp.mode='client'; r2.cfg.t3.ntp.auth=true; r2.cfg.t3.ntp.server='216.239.35.0'; }
+    return {st,R:E.run(st)}; }
+  let x=py8({noNat:true,ntp:true}); let L=x.R.configs.find(k=>k.name==='R2').lines;
+  ok2(!L.some(l=>/^ntp source/.test(l))&&L.includes('ntp server 216.239.35.0'),'No NAT: no ntp source');
+  x=py8({noNat:false,ntp:true}); L=x.R.configs.find(k=>k.name==='R2').lines; ok2(L.some(l=>/^ntp source GigabitEthernet0\/0\/1/.test(l)),'NAT: ntp source kept');
+  x=py8({noNat:true}); ok2(x.R.paths.filter(p=>/web server/.test(p.to)).every(p=>p.ok&&/no NAT/.test(p.text)),'path: public web server ok, routed');
+  x=py8({noNat:true,pc:'172.16.1.2'}); ok2(x.R.paths.some(p=>/web server/.test(p.to)&&!p.ok&&/private/.test(p.text)),'path: private web server flagged');
+  // detector
+  { const st=py8({}).st; E.detect(st,'without the use of NAT, configure the network devices. Note: Connect R2 G0/0/0 to ISP2.'); ok2(E.devByName(st,'R2').cfg.noNat===true&&st.rack.isp==='2','detect No NAT + ISP2'); }
+  // VLAN tracking only without a DSW-DSW trunk
+  { const st=E.preset('A1'); st.opts.track=true; const L1=E.run(st).configs.find(k=>k.name==='DSW1').lines; ok2(!L1.some(l=>/interface Vlan\d+ line-protocol/.test(l)),'A1 with DSW trunk: no VLAN tracks'); }
+  // routed L3-L3 overlap warning
+  { const st=E.preset('A1'); const d=E.devByName(st,'DSW1'); st.addr[d.id+'|GigabitEthernet1/0/12']={ip:'192.168.10.2',p:'24'}; const W=E.run(st).warns.map(w=>w.m).join('\n'); ok2(/routed link because an address is typed/.test(W)&&/overlaps/.test(W),'overlap warning'); }
+  console.log(bad2?('xfix-review: '+bad2+' FAILED'):'xfix-review: all ok'); }

@@ -30,7 +30,7 @@ Appendix A resolved: edge 172.17.9.17/30, ISP 172.17.9.18, public 203.149.210.32
 - question text pasted + Detect pressed. Detect ticked: R2 → IP spoofing out to the Internet (ANTI-SPOOF)
 
 (2) WARNINGS
-(none)
+- DSW1 G1/0/13 – DSW2 G1/0/13 is a routed link because an address is typed on it. If it should carry VLANs, set the cable to Trunk.
 
 Auto-added notes (Checks):
 - DSW1: 1 static route

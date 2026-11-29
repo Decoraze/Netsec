@@ -517,6 +517,9 @@ function analyse(st){
     s.rm=s.members.filter(function(m){ return m.kind==='l3'||m.kind==='routed'||m.kind==='svi'; });
     s.hosts=s.members.filter(function(m){ return m.kind==='host'; });
     C.segs.push(s); });
+  CE.forEach(function(p){ var a=p[0], b=p[1]; if(a.d.type!=='l3sw'||b.d.type!=='l3sw'||a.role!=='routed'||b.role!=='routed'||(a.c&&a.c.mode&&a.c.mode!=='auto')) return;
+    warn(a.d.name+' '+shortPort(a.port)+' – '+b.d.name+' '+shortPort(b.port)+' is a routed link because an address is typed on it. If it should carry VLANs, set the cable to Trunk.',a.d.name);
+    [a,b].forEach(function(e){ var t=st.addr[e.d.id+'|'+e.port], n=t&&t.ip?ip2n(String(t.ip).trim()):null; if(n===null) return; Object.keys(st.vlans||{}).forEach(function(v){ var vi=st.vlans[v]||{}, vn=(vi.gw&&vi.prefix)?mk(String(vi.gw).trim(),+vi.prefix):null; if(vn&&n>=vn.netn&&n<=vn.bcn) warn(e.d.name+' '+shortPort(e.port)+': '+t.ip+' is inside VLAN '+v+' ('+vn.key+'). The switch will refuse it ("overlaps"). That address probably belongs on the Vlan'+v+' row, and this cable should be a trunk.',e.d.name); }); }); });
   var kr={vlan:0,link:1,wan:2};
   C.segs.sort(function(a,b){ return (kr[a.kind]-kr[b.kind])||((+a.vlan||0)-(+b.vlan||0))||0; });
   C.segs.forEach(function(s,i){ s.id='s'+i; });
@@ -761,9 +764,9 @@ function t3ios(C,d){ var st=C.st, S=st.secrets, t=d.cfg.t3, a=t.aaa, o={pre:[],i
     if(extNtp){ /* Internet time source: it does not share the key, and the edge router's own ISP-link address is not translated by NAT (rack 1D, 29 Nov: ping from it fails) */
       var inP=null; Object.keys(C.mem).forEach(function(k){ var mm=C.mem[k]; if(!inP&&mm.d===d&&mm.seg.kind!=='wan'&&mm.kind!=='mgmt'&&C.ip[k]&&C.ip[k].ip) inP=mm.port; });
       if(t.ntp.auth) P.push('ntp authentication-key 1 md5 '+S.ntpKey,'ntp trusted-key 1');
-      if(inP) P.push('ntp source '+inP); P.push('ntp server '+ns);
-      C.note(d.name,'ntp server '+ns+' without key, ntp source '+(inP||'-'),'An Internet time source does not have your key, so '+d.name+' syncs to it unauthenticated and still serves authenticated time (key 1) to the devices behind it. ntp source sends from an inside address so NAT translates it.');
-      C.warn(d.name+': the NTP server '+ns+' is on the Internet. Check it answers: ping '+ns+' source '+(inP||'<inside port>')+', then show ntp associations.',d.name); }
+      if(inP&&!d.cfg.noNat) P.push('ntp source '+inP); P.push('ntp server '+ns);
+      C.note(d.name,'ntp server '+ns+' without key, ntp source '+(inP||'-'),'An Internet time source does not have your key, so '+d.name+' syncs to it unauthenticated and still serves authenticated time (key 1) to the devices behind it.'+(d.cfg.noNat?'':' ntp source sends from an inside address so NAT translates it.'));
+      C.warn(d.name+': the NTP server '+ns+' is on the Internet. Check it answers: ping '+ns+(d.cfg.noNat?'':' source '+(inP||'<inside port>'))+', then show ntp associations. ntp authenticate is left out on purpose: with it, '+d.name+' refuses a server that does not have your key, and then nothing behind it syncs. Say so if the examiner asks.',d.name); }
     else { if(t.ntp.auth) P.push('ntp authentication-key 1 md5 '+S.ntpKey,'ntp trusted-key 1','ntp authenticate');
     P.push('ntp server'+vk+' '+(ns||'<NTP_SERVER_IP>')+(t.ntp.auth?' key 1':'')); } if(!ns) C.warn('NTP client: no server IP. Set another device as NTP master, tick the NTP role on a server, or type the IP.',d.name); else o.flows.push({toIp:ns,proto:'udp',port:'ntp',what:'NTP'});
     o.ver.push('show ntp status','show ntp associations'); }
@@ -911,7 +914,7 @@ function generate(C){
     if(trackOn){ var rr=C.rt[d.id]; up=(rr&&rr.def&&rr.def.my&&rr.def.my.kind==='routed')?rr.def.my.port:(routed[0]?routed[0].port:null); if(up){ A(K,'track 1 interface '+up+' line-protocol'); A(K,' exit'); } else trackOn=false; }
     /* uplink HSRP active switch: also track its PC VLAN interfaces, so a pulled downlink moves the uplink address too (rack 1D test, 29 Nov) */
     var svTrack=[]; if(isL3&&st.opts.track){ var upSeg=null; routed.forEach(function(e){ var s0=C.segOf[d.id+'|'+e.port]; if(s0&&s0.shsrp&&s0.shsrp.act.key===d.id+'|'+e.port) upSeg=s0; });
-      if(upSeg) hsrpSegs.filter(active).forEach(function(s1,i){ var n=i+2; A(K,'track '+n+' interface Vlan'+s1.vlan+' line-protocol','If a cable to the access switch is pulled, this switch loses VLAN '+s1.vlan+'. Tracking it lowers this switch\'s uplink priority so the other L3 switch takes over the uplink address and the replies follow.'); A(K,' exit'); svTrack.push(n); }); }
+      if(upSeg) hsrpSegs.filter(active).filter(function(s1){ /* only VLANs whose SVI can really go down: not carried on a trunk to the other L3 switch */ return !C.CE.some(function(p){ var me=p[0].d===d?p[0]:(p[1].d===d?p[1]:null), ot=me===p[0]?p[1]:p[0]; return me&&ot.d.type==='l3sw'&&me.role==='trunk'&&ot.role==='trunk'; }); }).forEach(function(s1,i){ var n=i+2; A(K,'track '+n+' interface Vlan'+s1.vlan+' line-protocol','If a cable to the access switch is pulled, this switch loses VLAN '+s1.vlan+'. Tracking it lowers this switch\'s uplink priority so the other L3 switch takes over the uplink address and the replies follow.'); A(K,' exit'); svTrack.push(n); }); }
     if(snoopV.length){ var sw=(anyD('dai')||anyD('ipsg')||anyD('ipsgm'))&&!(anyD('starv')||anyD('rogue'))?'DAI and IP Source Guard check packets against the DHCP snooping table, so snooping must be on for the same VLAN':null;
       A(K,'ip dhcp snooping',sw); A(K,'ip dhcp snooping vlan '+snoopV.join(','),sw,true); A(K,'no ip dhcp snooping information option','Stops option 82 being added, which would make the DHCP relay drop the requests'); if(cfg.snoopMac) A(K,'ip dhcp snooping verify mac-address'); K.ver.push('show ip dhcp snooping','show ip dhcp snooping binding'); }
     if(daiV.length){ A(K,'ip arp inspection vlan '+daiV.join(',')); K.ver.push('show ip arp inspection vlan '+daiV.join(',')); }
@@ -1087,7 +1090,7 @@ function rlabel(parts){ return shortPort(partsText(parts)).replace(/GigabitEther
 function srcLabel(C,s){ if(s.kind==='vlan'){ var rg=s.ranges.map(function(x){ return C.D[x.dev].name+' '+rlabel(x.x.pr.parts); }); return 'PCs in VLAN '+s.vlan+(rg.length?' ('+rg.join(', ')+')':''); } return s.hosts.map(function(m){return m.d.name;}).join(', '); }
 function checks(C){ var st=C.st, P=[];
   function zk(F,key){ return (C.zone[F.id]||{})[key]||null; }
-  function hopText(tr,natDev){ return tr.hops.map(function(h){ var s=h.d.name; if(h.d.type==='fw'&&h.inM&&h.outM){ var zi=zk(h.d,h.inM.key), zo=zk(h.d,h.outM.key); if(zi&&zo&&zi!==zo) s+=' ('+zi.name+' → '+zo.name+')'; } if(natDev&&h.d===natDev) s+=' (NAT)'; return s; }).join(' → '); }
+  function hopText(tr,natDev){ return tr.hops.map(function(h){ var s=h.d.name; if(h.d.type==='fw'&&h.inM&&h.outM){ var zi=zk(h.d,h.inM.key), zo=zk(h.d,h.outM.key); if(zi&&zo&&zi!==zo) s+=' ('+zi.name+' → '+zo.name+')'; } if(natDev&&h.d===natDev) s+=(h.d.cfg&&h.d.cfg.noNat)?' (routed, no NAT)':' (NAT)'; return s; }).join(' → '); }
   function fwBlock(tr,allowLow){ for(var i=0;i<tr.hops.length;i++){ var h=tr.hops[i]; if(h.d.type!=='fw'||!h.inM||!h.outM) continue; var zi=zk(h.d,h.inM.key), zo=zk(h.d,h.outM.key); if(!zi||!zo||zi===zo) continue;
       if(zi.level<zo.level&&!allowLow) return h.d.name+' drops it: '+zi.name+' (level '+zi.level+') to '+zo.name+' (level '+zo.level+') needs an ACL'; if(zi.level===zo.level&&!C.FX[h.d.id].same) return h.d.name+' drops it: '+zi.name+' and '+zo.name+' have the same security level'; } return null; }
   var srcs=C.segs.filter(function(s){ return (s.kind==='vlan'&&(s.ranges.length||s.hosts.length))||(s.kind==='link'&&s.hosts.some(function(m){return m.d.type==='pc';})); });
@@ -1104,11 +1107,11 @@ function checks(C){ var st=C.st, P=[];
     var eids=C.edges.map(function(e){return e.id;});
     if(C.hasIsp&&eids.indexOf(gm[0].d.id)<0&&!C.firstHops(gm[0].d.id,eids).length){ P.push({from:who,to:'Internet',ok:true,na:true,text:'this part is not cabled to the ISP side yet'}); }
     else if(C.hasIsp){ var t2=C.trace(gm[0].d.id,ip2n('8.8.8.8'),gm[0]), edge=t2.hops.length?t2.hops[t2.hops.length-1].d:null, bl=t2.ok?fwBlock(t2,false):t2.why, ok=t2.ok&&t2.isp&&!bl, txt;
-      if(ok){ var back=C.trace(edge.id,s.net.netn+1,null); if(!back.ok){ ok=false; txt='goes out, but '+back.why+' for the replies'; } else txt=hopText(t2,edge)+' → ISP'; } else txt=bl||'does not reach the ISP';
+      if(ok){ var back=C.trace(edge.id,s.net.netn+1,null); if(!back.ok){ ok=false; txt='goes out, but '+back.why+' for the replies'; } else if(edge.cfg&&edge.cfg.noNat&&C.A.pub&&!(s.net.netn>=C.A.pub.netn&&s.net.bcn<=C.A.pub.bcn)){ ok=false; txt=edge.name+' has No NAT ticked, but '+s.net.key+' is private: the replies cannot come back. Use the public block '+C.A.pub.key+', or untick No NAT.'; } else txt=hopText(t2,edge)+' → ISP'; } else txt=bl||'does not reach the ISP';
       P.push({from:who,to:'Internet',ok:ok,text:txt}); } });
   (C.webs||[]).forEach(function(w){ if(!w.pub||!C.hasIsp) return; if(!w.ip){ P.push({from:'Internet',to:'web server '+w.d.name,ok:false,text:'the web server has no IP address yet'}); return; }
     C.edges.forEach(function(e){ var tr=C.trace(e.id,ip2n(w.ip),null), ok=tr.ok, txt; if(ok){ var miss=null; tr.hops.forEach(function(h){ if(h.d.type!=='fw'||!h.inM||!h.outM) return; var zi=zk(h.d,h.inM.key), zo=zk(h.d,h.outM.key); if(zi&&zo&&zi.level<zo.level){ var x=C.FX[h.d.id], has=Object.keys(x.acl).some(function(n){return x.acl[n].lines.some(function(l){return l.s.indexOf('host '+w.ip+' eq www')>=0;});}); if(!has) miss=h.d.name+' has no permit for www to '+w.ip; } });
-        ok=!miss; txt=miss||('http://'+(C.A.stat||'<public IP>')+' → '+e.name+' (static NAT to '+w.ip+') → '+tr.hops.slice(1).map(function(h){return h.d.name;}).concat([w.d.name]).join(' → ')); } else txt=tr.why;
+        var wn=ip2n(w.ip); if(!miss&&e.cfg&&e.cfg.noNat&&C.A.pub&&!(wn>=C.A.pub.netn&&wn<=C.A.pub.bcn)) miss=e.name+' has No NAT ticked, but the web server '+w.ip+' is private, so the Internet cannot reach it. Give it an address in '+C.A.pub.key+' (type '+C.A.pub.key+' last in its box).'; ok=!miss; txt=miss||('http://'+((e.cfg&&e.cfg.noNat)?w.ip:(C.A.stat||'<public IP>'))+' → '+e.name+((e.cfg&&e.cfg.noNat)?' (routed, no NAT)':' (static NAT to '+w.ip+')')+' → '+tr.hops.slice(1).map(function(h){return h.d.name;}).concat([w.d.name]).join(' → ')); } else txt=tr.why;
       P.push({from:'Internet',to:'web server '+w.d.name,ok:ok,text:txt}); }); });
   (C.flows||[]).forEach(function(f){ if(/^DHCP relay/.test(f.what)) return; P.push({from:f.from,to:f.what+' server '+f.to,ok:!!f.ok,text:f.ok?(f.tr?hopText(f.tr)+(f.notes&&f.notes.length?'. '+f.notes.join('; '):''):f.text):f.why}); });
   return P; }
@@ -1297,6 +1300,7 @@ function detect(st,raw){ var acts=[], hints=[], t=String(raw||'').replace(/[–�
   scan(/ip\s+(?:add\w*\s+)?and\s+mac\s+(?:add\w*\s+)?spoof\w*|mac\s+(?:add\w*\s+)?and\s+ip\s+(?:add\w*\s+)?spoof\w*|mac\s+(?:add\w*\s+)?spoof\w*/g,'ipsgm');
   scan(/ip\s+(?:add\w*\s+)?spoof\w*[^.#]{0,60}?to\s+the\s+internet/g,'spoofout');
   scan(/spoof\w*\s+ip\s+add\w*[^.#]{0,40}?to\s+the\s+internet/g,'spoofout');
+  scan(/without\s+(?:the\s+)?(?:use\s+of\s+)?nat\b|no\s+nat\s+is\s+(?:used|allowed)/g,'nonat'); scan(/\bisp\s*2\b/g,'isp2');
   scan(/ip\s+(?:add\w*\s+)?spoof\w*/g,'ipsg');
   scan(/dhcp\s+starvation/g,'starv'); scan(/rogue\s+dhcp|dhcp\s+(?:server\s+)?spoof\w*/g,'rogue'); scan(/arp\s+(?:poison\w*|spoof\w*)/g,'dai');
   scan(/mac\s+(?:add\w*\s+)?(?:table\s+)?flood\w*|cam\s+(?:table\s+)?overflow/g,'mac'); scan(/switch\s+spoof\w*|\bdtp\b|vlan\s+hopping/g,'dtp'); scan(/double[\s-]*tagg?\w*/g,'dtag');
@@ -1314,6 +1318,8 @@ function detect(st,raw){ var acts=[], hints=[], t=String(raw||'').replace(/[–�
     if(f.kind==='slow'||f.kind==='syn'){ var F=anchor(f.pos,function(d){return d.type==='fw';})||only(fws); if(F) tick(F.cfg,f.kind,true,F.name+' → '+(f.kind==='slow'?'Slowloris':'TCP SYN flood')+' defence'); else hints.push((f.kind==='slow'?'Slowloris':'SYN flood')+': add a firewall, then tick it.'); return; }
     if(f.kind==='scan'){ var ar=anchor(f.pos,function(d){return d.type==='router';}), F2=anchor(f.pos,function(d){return d.type==='fw';})||(!ar?only(fws):null);
       if(ar) tick(ar.cfg,'edgeIn',true,ar.name+' → Ping sweep / port scan (EDGE-IN)'); else if(F2) tick(F2.cfg,'scan',true,F2.name+' → Ping sweep / port scan defence'); else { var e0=C.edges.filter(function(d){return d.type==='router';})[0]||only(rts); if(e0) tick(e0.cfg,'edgeIn',true,e0.name+' → Ping sweep / port scan (EDGE-IN)'); else hints.push('Ping sweep / port scan: tick it on the firewall or edge router.'); } return; }
+    if(f.kind==='nonat'){ var Rn=C.edges.filter(function(d){return d.type==='router';})[0]||anchor(f.pos,function(d){return d.type==='router';})||only(rts); if(Rn) tick(Rn.cfg,'noNat',true,Rn.name+' → No NAT (inside hosts use the public block)'); else hints.push('"Without NAT": right-click the edge router and tick No NAT.'); return; }
+    if(f.kind==='isp2'){ if(st.rack.mode!=='raw') tick(st.rack,'isp','2','Appendix A → ISP2 (second ID port)'); else hints.push('ISP2: type the ISP2 values in the typed Appendix A boxes.'); return; }
     if(f.kind==='spoofout'){ var R=anchor(f.pos,function(d){return d.type==='router';})||C.edges.filter(function(d){return d.type==='router';})[0]||only(rts); if(R) tick(R.cfg,'antiSpoof',true,R.name+' → IP spoofing out to the Internet (ANTI-SPOOF)'); else hints.push('IP spoofing out to the Internet: tick ANTI-SPOOF on the edge router.'); return; }
     if(f.kind==='smurf'){ var R2=anchor(f.pos,function(d){return d.type==='router';})||only(rts); if(R2) tick(R2.cfg,'smurf',true,R2.name+' → Smurf defence (no ip directed-broadcast)'); else hints.push('Smurf: tick it on the router by hand.'); return; } });
 
@@ -1712,7 +1718,7 @@ function bindGrid(){ var g=$('grid');
 
 /* ---------- Appendix A, secrets, helper ---------- */
 function renderRack(){ var r=st.rack, raw=r.mode==='raw'; $('rmF').checked=!raw; $('rmR').checked=raw; $('rackF').hidden=raw; $('rackR').hidden=!raw; if(document.activeElement!==$('rRow')) $('rRow').value=String(r.row); if(document.activeElement!==$('rCol')) $('rCol').value=r.col; $('rIsp').value=String(r.isp||'1');
-  var A=E.appx(r); $('rackOut').innerHTML=A.ok?('Edge ISP port <b>'+A.edge+'/'+A.edgeP+'</b> · ISP next hop <b>'+A.isp+'</b><br>Public block <b>'+(A.pub?A.pub.key:'–')+'</b> · pool <b>'+(A.pool1||'–')+' – '+(A.pool2||'–')+'</b> · static NAT <b>'+(A.stat||'–')+'</b>'+(A.raw?'':'<br><span class="h">Rack '+r.row+r.col+': n = '+A.n+', f = n − 4×row − 6 = '+A.f+'. Link 172.17.9.(4f)/30. Public 203.149.(210+q).m/29 where 8f = 256q + m.</span>')):'<span style="color:var(--bad)">'+(raw?'Type the edge IP/prefix from the paper\'s Appendix A.':'This rack gives no valid Appendix A row. Check the rack.')+'</span>'; }
+  var A=E.appx(r); $('rackOut').innerHTML=A.ok?('Edge ISP port <b>'+A.edge+'/'+A.edgeP+'</b> · ISP next hop <b>'+A.isp+'</b><br>Public block <b>'+(A.pub?A.pub.key:'–')+'</b> · pool <b>'+(A.pool1||'–')+' – '+(A.pool2||'–')+'</b> · static NAT <b>'+(A.stat||'–')+'</b>'+(A.raw?'':'<br><span class="h">Rack '+r.row+r.col+': n = '+A.n+', f = n − 4×row − 6 = '+A.f+'. '+(A.isp2?'Link 172.17.10.(4f)/30. Public 129.126.(142+q).m/29':'Link 172.17.9.(4f)/30. Public 203.149.(210+q).m/29')+' where 8f = 256q + m.</span>')):'<span style="color:var(--bad)">'+(raw?'Type the edge IP/prefix from the paper\'s Appendix A.':'This rack gives no valid Appendix A row. Check the rack.')+'</span>'; }
 function bindRack(){ var i; for(i=1;i<=9;i++) $('rRow').insertAdjacentHTML('beforeend','<option>'+i+'</option>'); 'ABCDEF'.split('').forEach(function(c){ $('rCol').insertAdjacentHTML('beforeend','<option>'+c+'</option>'); });
   function up(){ pushUndo(); st.rack.mode=$('rmR').checked?'raw':'formula'; st.rack.row=+$('rRow').value; st.rack.col=$('rCol').value; st.rack.isp=$('rIsp').value; changed(); }
   $('rmF').onchange=up; $('rmR').onchange=up; $('rRow').onchange=up; $('rCol').onchange=up; $('rIsp').onchange=up;

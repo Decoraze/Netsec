@@ -38,8 +38,8 @@ Auto-added notes (Checks):
 
 Tool path checks (Results -> Checks): 3/3 ok
   ok   PC-C -> gateway 129.126.142.33: on FW1 E1/4
-  ok   PC-C -> Internet: FW1 (dmz → outside) → R2 (NAT) → ISP
-  ok   Internet -> web server PC-C: http://129.126.142.38 → R2 (static NAT to 129.126.142.38) → FW1 → PC-C
+  ok   PC-C -> Internet: FW1 (dmz → outside) → R2 (routed, no NAT) → ISP
+  ok   Internet -> web server PC-C: http://129.126.142.38 → R2 (routed, no NAT) → FW1 → PC-C
 
 Addressing (tool grid):
   [Link FW1 – R2 · 10.4.4.0/30]

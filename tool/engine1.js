@@ -215,6 +215,9 @@ function analyse(st){
     s.rm=s.members.filter(function(m){ return m.kind==='l3'||m.kind==='routed'||m.kind==='svi'; });
     s.hosts=s.members.filter(function(m){ return m.kind==='host'; });
     C.segs.push(s); });
+  CE.forEach(function(p){ var a=p[0], b=p[1]; if(a.d.type!=='l3sw'||b.d.type!=='l3sw'||a.role!=='routed'||b.role!=='routed'||(a.c&&a.c.mode&&a.c.mode!=='auto')) return;
+    warn(a.d.name+' '+shortPort(a.port)+' – '+b.d.name+' '+shortPort(b.port)+' is a routed link because an address is typed on it. If it should carry VLANs, set the cable to Trunk.',a.d.name);
+    [a,b].forEach(function(e){ var t=st.addr[e.d.id+'|'+e.port], n=t&&t.ip?ip2n(String(t.ip).trim()):null; if(n===null) return; Object.keys(st.vlans||{}).forEach(function(v){ var vi=st.vlans[v]||{}, vn=(vi.gw&&vi.prefix)?mk(String(vi.gw).trim(),+vi.prefix):null; if(vn&&n>=vn.netn&&n<=vn.bcn) warn(e.d.name+' '+shortPort(e.port)+': '+t.ip+' is inside VLAN '+v+' ('+vn.key+'). The switch will refuse it ("overlaps"). That address probably belongs on the Vlan'+v+' row, and this cable should be a trunk.',e.d.name); }); }); });
   var kr={vlan:0,link:1,wan:2};
   C.segs.sort(function(a,b){ return (kr[a.kind]-kr[b.kind])||((+a.vlan||0)-(+b.vlan||0))||0; });
   C.segs.forEach(function(s,i){ s.id='s'+i; });

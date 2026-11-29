@@ -151,9 +151,9 @@ function t3ios(C,d){ var st=C.st, S=st.secrets, t=d.cfg.t3, a=t.aaa, o={pre:[],i
     if(extNtp){ /* Internet time source: it does not share the key, and the edge router's own ISP-link address is not translated by NAT (rack 1D, 29 Nov: ping from it fails) */
       var inP=null; Object.keys(C.mem).forEach(function(k){ var mm=C.mem[k]; if(!inP&&mm.d===d&&mm.seg.kind!=='wan'&&mm.kind!=='mgmt'&&C.ip[k]&&C.ip[k].ip) inP=mm.port; });
       if(t.ntp.auth) P.push('ntp authentication-key 1 md5 '+S.ntpKey,'ntp trusted-key 1');
-      if(inP) P.push('ntp source '+inP); P.push('ntp server '+ns);
-      C.note(d.name,'ntp server '+ns+' without key, ntp source '+(inP||'-'),'An Internet time source does not have your key, so '+d.name+' syncs to it unauthenticated and still serves authenticated time (key 1) to the devices behind it. ntp source sends from an inside address so NAT translates it.');
-      C.warn(d.name+': the NTP server '+ns+' is on the Internet. Check it answers: ping '+ns+' source '+(inP||'<inside port>')+', then show ntp associations.',d.name); }
+      if(inP&&!d.cfg.noNat) P.push('ntp source '+inP); P.push('ntp server '+ns);
+      C.note(d.name,'ntp server '+ns+' without key, ntp source '+(inP||'-'),'An Internet time source does not have your key, so '+d.name+' syncs to it unauthenticated and still serves authenticated time (key 1) to the devices behind it.'+(d.cfg.noNat?'':' ntp source sends from an inside address so NAT translates it.'));
+      C.warn(d.name+': the NTP server '+ns+' is on the Internet. Check it answers: ping '+ns+(d.cfg.noNat?'':' source '+(inP||'<inside port>'))+', then show ntp associations. ntp authenticate is left out on purpose: with it, '+d.name+' refuses a server that does not have your key, and then nothing behind it syncs. Say so if the examiner asks.',d.name); }
     else { if(t.ntp.auth) P.push('ntp authentication-key 1 md5 '+S.ntpKey,'ntp trusted-key 1','ntp authenticate');
     P.push('ntp server'+vk+' '+(ns||'<NTP_SERVER_IP>')+(t.ntp.auth?' key 1':'')); } if(!ns) C.warn('NTP client: no server IP. Set another device as NTP master, tick the NTP role on a server, or type the IP.',d.name); else o.flows.push({toIp:ns,proto:'udp',port:'ntp',what:'NTP'});
     o.ver.push('show ntp status','show ntp associations'); }

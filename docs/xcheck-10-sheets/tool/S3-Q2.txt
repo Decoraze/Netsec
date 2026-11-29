@@ -42,7 +42,7 @@ secrets: {"user":"admin","pass":"Cisco123","enable":"Cisco123","tacKey":"tackey"
 - set FW1 cfg.t3.ntp.auth = true  (Authenticated (key 1); server left blank = auto (R2))
 
 (2) WARNINGS
-- R2: the NTP server 172.17.9.18 is on the Internet. Check it answers: ping 172.17.9.18 source GigabitEthernet0/0/1, then show ntp associations.
+- R2: the NTP server 172.17.9.18 is on the Internet. Check it answers: ping 172.17.9.18 source GigabitEthernet0/0/1, then show ntp associations. ntp authenticate is left out on purpose: with it, R2 refuses a server that does not have your key, and then nothing behind it syncs. Say so if the examiner asks.
 
 Auto-added notes (Checks):
 - R2: ntp server 172.17.9.18 without key, ntp source GigabitEthernet0/0/1

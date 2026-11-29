@@ -42,6 +42,7 @@ function detect(st,raw){ var acts=[], hints=[], t=String(raw||'').replace(/[–�
   scan(/ip\s+(?:add\w*\s+)?and\s+mac\s+(?:add\w*\s+)?spoof\w*|mac\s+(?:add\w*\s+)?and\s+ip\s+(?:add\w*\s+)?spoof\w*|mac\s+(?:add\w*\s+)?spoof\w*/g,'ipsgm');
   scan(/ip\s+(?:add\w*\s+)?spoof\w*[^.#]{0,60}?to\s+the\s+internet/g,'spoofout');
   scan(/spoof\w*\s+ip\s+add\w*[^.#]{0,40}?to\s+the\s+internet/g,'spoofout');
+  scan(/without\s+(?:the\s+)?(?:use\s+of\s+)?nat\b|no\s+nat\s+is\s+(?:used|allowed)/g,'nonat'); scan(/\bisp\s*2\b/g,'isp2');
   scan(/ip\s+(?:add\w*\s+)?spoof\w*/g,'ipsg');
   scan(/dhcp\s+starvation/g,'starv'); scan(/rogue\s+dhcp|dhcp\s+(?:server\s+)?spoof\w*/g,'rogue'); scan(/arp\s+(?:poison\w*|spoof\w*)/g,'dai');
   scan(/mac\s+(?:add\w*\s+)?(?:table\s+)?flood\w*|cam\s+(?:table\s+)?overflow/g,'mac'); scan(/switch\s+spoof\w*|\bdtp\b|vlan\s+hopping/g,'dtp'); scan(/double[\s-]*tagg?\w*/g,'dtag');
@@ -59,6 +60,8 @@ function detect(st,raw){ var acts=[], hints=[], t=String(raw||'').replace(/[–�
     if(f.kind==='slow'||f.kind==='syn'){ var F=anchor(f.pos,function(d){return d.type==='fw';})||only(fws); if(F) tick(F.cfg,f.kind,true,F.name+' → '+(f.kind==='slow'?'Slowloris':'TCP SYN flood')+' defence'); else hints.push((f.kind==='slow'?'Slowloris':'SYN flood')+': add a firewall, then tick it.'); return; }
     if(f.kind==='scan'){ var ar=anchor(f.pos,function(d){return d.type==='router';}), F2=anchor(f.pos,function(d){return d.type==='fw';})||(!ar?only(fws):null);
       if(ar) tick(ar.cfg,'edgeIn',true,ar.name+' → Ping sweep / port scan (EDGE-IN)'); else if(F2) tick(F2.cfg,'scan',true,F2.name+' → Ping sweep / port scan defence'); else { var e0=C.edges.filter(function(d){return d.type==='router';})[0]||only(rts); if(e0) tick(e0.cfg,'edgeIn',true,e0.name+' → Ping sweep / port scan (EDGE-IN)'); else hints.push('Ping sweep / port scan: tick it on the firewall or edge router.'); } return; }
+    if(f.kind==='nonat'){ var Rn=C.edges.filter(function(d){return d.type==='router';})[0]||anchor(f.pos,function(d){return d.type==='router';})||only(rts); if(Rn) tick(Rn.cfg,'noNat',true,Rn.name+' → No NAT (inside hosts use the public block)'); else hints.push('"Without NAT": right-click the edge router and tick No NAT.'); return; }
+    if(f.kind==='isp2'){ if(st.rack.mode!=='raw') tick(st.rack,'isp','2','Appendix A → ISP2 (second ID port)'); else hints.push('ISP2: type the ISP2 values in the typed Appendix A boxes.'); return; }
     if(f.kind==='spoofout'){ var R=anchor(f.pos,function(d){return d.type==='router';})||C.edges.filter(function(d){return d.type==='router';})[0]||only(rts); if(R) tick(R.cfg,'antiSpoof',true,R.name+' → IP spoofing out to the Internet (ANTI-SPOOF)'); else hints.push('IP spoofing out to the Internet: tick ANTI-SPOOF on the edge router.'); return; }
     if(f.kind==='smurf'){ var R2=anchor(f.pos,function(d){return d.type==='router';})||only(rts); if(R2) tick(R2.cfg,'smurf',true,R2.name+' → Smurf defence (no ip directed-broadcast)'); else hints.push('Smurf: tick it on the router by hand.'); return; } });
 

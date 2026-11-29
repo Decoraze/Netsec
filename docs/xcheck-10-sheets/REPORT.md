@@ -29,3 +29,13 @@ Source: NetSec_Exam_Style_Sets_v1.pdf (S1-Q1 … S5-Q2), rack 1D. Two independen
 Regression test: `tool/xfix.js`. All other tests still pass.
 
 Not checked on hardware: fixes 2, 3, 6.
+
+## Independent review (29 Nov, 22:30) and what was done
+Full text: `INDEPENDENT-REVIEW.md`. Verdicts: ISP2, auto-recover, firewall level 50, detector, table box: correct. The four preset layouts give identical configs before and after the fixes. Problems it found, now fixed:
+1. No NAT + Internet NTP wrote `ntp source <private inside port>`: R2 would never sync (likely on the real NTP paper PY3). Now no `ntp source` when No NAT is ticked.
+2. With No NAT, the path checks still said "NAT" and passed private hosts. They now say "routed, no NAT" and fail a private PC or web server, with the fix in the message.
+3. A typed address on a DSW–DSW trunk port silently made it routed. Now a warning every time, plus an "overlaps VLAN" warning.
+4. VLAN tracking lines were written even when a DSW–DSW trunk means they can never trigger (4 extra lines in the past paper Q1). Now only without such a trunk (the senior's layout).
+5. Detector now ticks No NAT ("without the use of NAT") and ISP2. The Appendix A help line shows the ISP2 formula.
+6. NTP: leaving out `ntp authenticate` on R2 is kept (with it, R2 refuses a server without the key and nothing syncs), and the tool now says so in Checks so it can be explained to the examiner.
+Not changed: one contrived transit-switch case (J).

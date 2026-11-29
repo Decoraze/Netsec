@@ -1,0 +1,10 @@
+import os, sys
+here = os.path.dirname(os.path.abspath(__file__))
+def rd(n): return open(os.path.join(here, n), encoding='utf-8').read()
+eng = ''.join(rd('engine%d.js' % i) for i in range(1, 6))
+open(os.path.join(here, 'engine.js'), 'w', encoding='utf-8').write(eng)
+ui = rd('ui1.js') + rd('ui2.js') + rd('ui3.js')
+html = rd('index.src.html').replace('/*CSS*/', rd('style.css')).replace('/*ENGINE*/', eng.replace('</script', '<\\/script')).replace('/*UI*/', ui.replace('</script', '<\\/script'))
+out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(here, 'ict2217-topology-config-builder.html')
+open(out, 'w', encoding='utf-8').write(html)
+print('built', out, len(html), 'bytes')

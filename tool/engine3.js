@@ -1,0 +1,279 @@
+
+
+/* ---- custom ACLs (Lab 2.1): one rule per line, /prefix is turned into a wildcard (IOS) or a mask (ASA) ---- */
+function aclRule(line,asa,std){ var t=String(line).trim().replace(/\s+/g,' ').split(' '); if(!t[0]) return null;
+  if(/^remark$/i.test(t[0])) return t.join(' ');
+  if(/^\d+$/.test(t[0])&&/^(permit|deny)$/i.test(t[1]||'')&&!asa){ var r0=aclRule(t.slice(1).join(' '),asa,std); return r0?t[0]+' '+r0:null; }
+  if(!/^(permit|deny)$/i.test(t[0])) return null;
+  var out=[t[0].toLowerCase()], i=1, prev='';
+  if(!std){ if(t[i]&&/^(ip|tcp|udp|icmp|ospf|eigrp|gre|esp|ahp|\d+)$/i.test(t[i])&&!/^\d+\.\d+/.test(t[i])){ out.push(t[i].toLowerCase()); i++; } else out.push('ip'); }
+  for(;i<t.length;i++){ var x=t[i], m, low=x.toLowerCase();
+    if((m=x.match(/^(\d+\.\d+\.\d+\.\d+)\/(\d{1,2})$/))&&ip2n(m[1])!==null&&+m[2]<=32){ var net=mk(m[1],+m[2]); out.push(+m[2]===32?'host '+m[1]:net.net+' '+(asa?net.mask:net.wc)); prev='addr'; continue; }
+    if(/^\d+\.\d+\.\d+\.\d+$/.test(x)){ var nx=t[i+1]||''; if(prev==='host'){ out.push(x); prev='addr'; continue; }
+      if(/^\d+\.\d+\.\d+\.\d+$/.test(nx)&&/^(0|255)\./.test(nx)){ out.push(x+' '+nx); i++; } else out.push('host '+x); prev='addr'; continue; }
+    if(/^\d+$/.test(x)&&!/^(eq|gt|lt|neq|range|num)$/.test(prev)){ out.push('eq '+x); prev='num'; continue; }
+    if(/^(www|http|https|ssh|telnet|ftp|domain|dns|smtp|tftp|ntp|snmp|syslog|bootps|bootpc|tacacs)$/.test(low)&&!/^(eq|gt|lt|neq|range)$/.test(prev)){ out.push('eq '+(low==='http'?'www':low==='dns'?'domain':(low==='https'&&!asa)?'443':low)); prev='num'; continue; }
+    out.push(low==='any'||low==='host'||/^(eq|gt|lt|neq|range|log|established|echo|echo-reply)$/.test(low)?low:x); prev=/^\d+$/.test(x)?'num':low; }
+  return out.join(' '); }
+/* ================= GENERATE ================= */
+function generate(C){
+  var st=C.st, D=C.D, pt=C.pt, S=st.secrets, met=pt?' 1':'';
+  dhcpPlan(C);
+  var T3={}; st.devices.forEach(function(d){ if(d.type==='router'||isSwitch(d)) T3[d.id]=t3ios(C,d); });
+  function byPort(a,b){ return portSort(a.port,b.port); }
+  function Cfg(d){ return {d:d,name:d.name,type:d.type,L:[],ver:[],part2:[],role:'',noted:{}}; }
+  function A(K,s,why,quiet){ var o={s:s}; if(/\s!PT\s*$/.test(s)) o.pt=true; if(why){ o.auto=why; if(!quiet&&!K.noted[why]){ K.noted[why]=1; C.note(K.name,s.replace(/\s+!PT\s*$/,'').trim(),why); } } K.L.push(o); }
+  function AA(K,arr,why){ arr.forEach(function(s,i){ A(K,s,why,i>0); }); }
+  function memOf(d,kinds){ var o=[]; Object.keys(C.mem).forEach(function(k){ var m=C.mem[k]; if(m.d===d&&(!kinds||kinds.indexOf(m.kind)>=0)) o.push(m); }); return o.sort(function(a,b){return portSort(a.port,b.port);}); }
+  function ipS(key){ var x=C.ip[key]; return (x&&x.ip&&x.mask)?x:null; }
+  function vrfPort(d,p){ var v=d&&d.cfg&&d.cfg.t3&&d.cfg.t3.vrf; return !!(v&&v.on&&expandPort(v.port)===p); }
+  var insideSegs=C.segs.filter(function(s){return s.net&&s.kind!=='wan'&&!s.rm.some(function(m){return vrfPort(m.d,m.port);});}).sort(function(a,b){ return (segRank(a)-segRank(b))||((+a.vlan||0)-(+b.vlan||0)); });
+  function insideFor(d){ return insideSegs.filter(function(s){ if(s.rm.some(function(m){return m.d===d;})) return true; var t=uniq(s.rm.map(function(m){return m.d.id;})); return t.length>0&&C.firstHops(d.id,t).length>0; }); }
+  var webs=st.devices.filter(function(d){ return isHost(d)&&d.cfg.roles.web; }).map(function(d){ return {d:d,ip:C.devIp(d),pub:d.cfg.webPublic!==false}; });
+  var pubWebs=webs.filter(function(w){return w.pub&&w.ip;});
+
+  /* ---- firewall policy: which flows need a permit ---- */
+  var FX={}; st.devices.forEach(function(F){ if(F.type==='fw') FX[F.id]={acl:{},order:[],same:null}; });
+  function zk(F,key){ return (C.zone[F.id]||{})[key]||null; }
+  function aclName(z){ return z.name==='outside'?'OUTSIDE-IN':z.name.toUpperCase()+'-IN'; }
+  function addAcl(F,z,rule,why){ var x=FX[F.id], n=aclName(z), s='access-list '+n+' extended '+rule; if(!x.acl[n]){ x.acl[n]={zone:z,lines:[]}; x.order.push(n); } if(!x.acl[n].lines.some(function(l){return l.s===s;})) x.acl[n].lines.push({s:s,why:why}); }
+  C.flows=[];
+  function flow(startDev,srcIp,dstIp,proto,port,what){ var dn=ip2n(dstIp); if(dn===null) return; var start=startDev, inM=null;
+    if(!C.rt[startDev.id]||!C.rt[startDev.id].conn.length){ var g=C.gwOf(startDev); if(!g||!g.m){ C.flows.push({what:what,from:startDev.name,to:dstIp,ok:false,why:startDev.name+' has no gateway yet'}); return; } if(inNet(dn,g.seg.net||{netn:1,bcn:0})){ C.flows.push({what:what,from:startDev.name,to:dstIp,ok:true,text:'same subnet'}); return; } start=g.m.d; inM=g.m; }
+    var tr=C.trace(start.id,dn,inM), notes=[];
+    tr.hops.forEach(function(h){ if(h.d.type!=='fw'||h.d===startDev||!h.inM||!h.outM) return; var zi=zk(h.d,h.inM.key), zo=zk(h.d,h.outM.key); if(!zi||!zo||zi===zo) return;
+      if(zi.level<zo.level){ addAcl(h.d,zi,'permit '+proto+' host '+srcIp+' host '+dstIp+' eq '+port, what+' from '+startDev.name+' enters '+h.d.name+' on '+zi.name+' (level '+zi.level+') and must reach '+zo.name+' (level '+zo.level+'). Lower to higher is dropped unless an ACL permits it'); notes.push(h.d.name+': permit added on '+zi.name); }
+      else if(zi.level===zo.level){ FX[h.d.id].same=what+' crosses between '+zi.name+' and '+zo.name+', which have the same security level'; notes.push(h.d.name+': same-security permit added'); }
+      else notes.push(h.d.name+': '+zi.name+' → '+zo.name+' allowed (higher to lower)'); });
+    C.flows.push({what:what,from:startDev.name,to:dstIp,ok:tr.ok,why:tr.why,tr:tr,notes:notes,src:srcIp}); }
+  function srcIpFor(d,dstIp){ var dn=ip2n(dstIp); if(C.rt[d.id]&&C.rt[d.id].conn.length){ var l=C.lookup(d.id,dn); return l&&C.ip[l.my.key]?C.ip[l.my.key].ip:null; } var g=C.gwOf(d); return g&&C.ip[g.key]?C.ip[g.key].ip:null; }
+  st.devices.forEach(function(F){ if(F.type!=='fw') return; pubWebs.forEach(function(w){ var l=C.lookup(F.id,ip2n(w.ip)); if(!l||!l.my) return; var zo=zk(F,l.my.key); if(!zo) return;
+      C.zlist(F).forEach(function(zi){ if(zi.cls!=='outside'||zi.level>=zo.level) return; var why='Outside users must reach the web server '+w.d.name+'. '+zi.name+' (level '+zi.level+') to '+zo.name+' (level '+zo.level+') is dropped unless an ACL permits it. The ACL uses the real (private) server IP';
+        addAcl(F,zi,'permit tcp any host '+w.ip+' eq www',why); if(F.cfg.https) addAcl(F,zi,'permit tcp any host '+w.ip+' eq https',why); }); }); });
+
+  C.dhcp.flows.forEach(function(f){ flow(f.from,f.srcIp,f.toIp,f.proto,f.port,f.what); });
+  st.devices.forEach(function(d){ var t=T3[d.id]; if(!t) return; t.flows.forEach(function(f){ var sip=srcIpFor(d,f.toIp); if(!sip){ C.warn(d.name+' needs an IP address to reach '+f.toIp+' ('+f.what+').'+(d.type==='l2sw'?' Give it a management VLAN and IP.':''),d.name); return; } flow(d,sip,f.toIp,f.proto,f.port,f.what); }); });
+  /* ---- shared pieces ---- */
+  function dhcpPools(K,d){ var ps=C.dhcp.pools[d.id]||[]; ps.forEach(function(s,i){ var used=[]; s.members.forEach(function(m){ var x=C.ip[m.key]; if(x&&x.ip) used.push(x.ipn); }); if(s.virt) used.push(ip2n(s.virt)); if(s.gw) used.push(ip2n(s.gw));
+      used=uniq(used).sort(function(a,b){return a-b;}); var a0=null, pv=null; used.concat([null]).forEach(function(n){ if(a0===null){ a0=n; pv=n; return; } if(n!==null&&n===pv+1){ pv=n; return; } A(K,'ip dhcp excluded-address '+n2ip(a0)+(pv!==a0?' '+n2ip(pv):'')); a0=n; pv=n; });
+      var vi=st.vlans[s.vlan]||{}, dns=String(vi.dns||'').trim(); if(!dns){ var dr=C.roleIp('dns'); if(dr.length&&dr[0].ip) dns=dr[0].ip; }
+      A(K,'ip dhcp pool '+(s.vlan?'VLAN'+s.vlan+'-POOL':'LAN'+(i+1)+'-POOL')); A(K,' network '+s.net.net+' '+s.net.mask); if(s.gw) A(K,' default-router '+s.gw); if(dns) A(K,' dns-server '+dns); A(K,' exit'); });
+    if(ps.length) K.ver.push('show ip dhcp binding','show ip dhcp pool'); }
+  function routes(K,d){ var r=C.rt[d.id]; if(!r) return; var n=0;
+    if(r.def){ A(K,'ip route 0.0.0.0 0.0.0.0 '+r.def.nh); n++; }
+    r.routes.forEach(function(x){ x.nhs.forEach(function(nh){ A(K,'ip route '+x.net.net+' '+x.net.mask+' '+nh); n++; }); });
+    if(n){ C.note(K.name,n+' static route'+(n>1?'s':''),'One route to every subnet '+K.name+' is not connected to'+(r.def?(r.def.isp?', and a default route to the ISP':', and a default route towards the Internet'):'')+'. Worked out from the cabling'); K.ver.push('show ip route'); } }
+  function t3merge(K,t3,port,lines,ipLine){ var x=t3&&t3.ifs[port]; if(!x) return ipLine?lines.concat([ipLine]):lines; x.done=true; return lines.concat(x.first,[x.ip||ipLine].filter(Boolean)); }
+  function t3rest(K,t3){ if(!t3) return; Object.keys(t3.ifs).forEach(function(p){ var x=t3.ifs[p]; if(x.done) return; A(K,'interface '+p); if(isSwitch(K.d)&&!x.mgmt&&(x.ip||x.first.length)) A(K,' no switchport'); x.first.forEach(function(l){A(K,l);}); if(x.ip) A(K,x.ip); x.lines.forEach(function(l){A(K,l);}); A(K,' no shutdown'); A(K,' exit'); }); }
+
+  function acls(K,d){ var asa=d.type==='fw', list=(d.cfg.acls||[]).filter(function(a){return String(a.name||'').trim()&&String(a.rules||'').trim();});
+    list.forEach(function(a){ var name=String(a.name).trim().replace(/\s+/g,'-'), std=!asa&&a.kind==='standard', rules=[], bad=[];
+      String(a.rules).split(/\r?\n/).forEach(function(l){ if(!l.trim()) return; var r=aclRule(l,asa,std); if(r) rules.push(r); else bad.push(l.trim()); });
+      if(bad.length) C.warn('ACL '+name+': could not read "'+bad[0]+'". Start each rule with permit or deny.',d.name); if(!rules.length) return;
+      var port=String(a.port||'').trim(), dir=a.dir==='out'?'out':'in';
+      if(asa){ rules.forEach(function(r){ A(K,'access-list '+name+' extended '+r); }); if(port) A(K,'access-group '+name+' '+dir+' interface '+port); else C.warn('ACL '+name+' is not applied to any zone yet.',d.name); K.ver.push('show access-list'); }
+      else { A(K,'ip access-list '+(std?'standard':'extended')+' '+name); rules.forEach(function(r){ A(K,' '+r); }); A(K,' exit');
+        if(port==='vty'){ A(K,'line vty 0 15'); A(K,' access-class '+name+' '+dir); A(K,' exit'); }
+        else if(port){ A(K,'interface '+expandPort(port)); A(K,' ip access-group '+name+' '+dir); A(K,' exit'); } else C.warn('ACL '+name+' is not applied to any interface yet. Choose the interface and direction.',d.name);
+        K.ver.push('show access-lists'); } }); }
+  function extraLines(K,d){ String(d.cfg.extra||'').split(/\r?\n/).forEach(function(l){ if(l.trim()) A(K,l.replace(/\s+$/,'')); }); }
+  /* ---- switches ---- */
+  function genSwitch(d){ var K=Cfg(d), cfg=d.cfg, isL3=d.type==='l3sw', ends=C.ends[d.id]||[], rs=C.ranges[d.id]||[], comp=C.comp[d.id]||{vlans:[],dtag:false,dtp:false,sw:[d]}, t3=T3[d.id];
+    var trunks=ends.filter(function(e){return e.role==='trunk';}).sort(byPort), routed=ends.filter(function(e){return e.role==='routed';}).sort(byPort), acc=ends.filter(function(e){return e.role==='access';}).sort(byPort);
+    function anyD(k){ return rs.some(function(x){return x.r.d&&x.r.d[k];}); }
+    var snoopV=vsort(uniq(rs.filter(function(x){var q=x.r.d; return q.starv||q.rogue||q.dai||q.ipsg||q.ipsgm;}).map(function(x){return x.vlan;})));
+    var daiV=vsort(uniq(rs.filter(function(x){return x.r.d.dai;}).map(function(x){return x.vlan;})));
+    var transit=C.transit[d.id], routes3=isL3&&C.rt[d.id]&&C.rt[d.id].conn.length>0;
+    var own=uniq(rs.map(function(x){return x.vlan;}).concat(acc.map(function(e){return e.vlan;}))).filter(function(v){return v&&v!=='1';});
+    var vl=vsort(uniq((trunks.length?comp.vlans:[]).filter(function(v){return v!=='1';}).concat(own)));
+    var NAT=(comp.sw.filter(function(x){return x.cfg.dtag;}).map(function(x){return String(x.cfg.nativeVlan||'').trim();}).filter(function(v){return /^\d+$/.test(v);})[0])||'999';
+    var UNU=/^\d+$/.test(String(cfg.unusedVlan||'').trim())?String(cfg.unusedVlan).trim():(comp.dtag?(NAT==='100'?'101':'100'):'999');
+    var allowed=vsort(uniq(comp.vlans)).concat(comp.dtag?[NAT]:[]);
+    K.role=isL3?'L3 distribution switch':(transit?'plain L2 switch on a shared segment':(rs.length?'access switch':'L2 switch'));
+    A(K,'enable'); A(K,'configure terminal'); A(K,'hostname '+d.name);
+    if(routes3) A(K,'ip routing');
+    var stp=(C.red&&trunks.length>0)||anyD('bpdu');
+    if(stp) A(K,'spanning-tree mode rapid-pvst');
+    vl.forEach(function(v){ A(K,'vlan '+v); A(K,' name VLAN'+v); A(K,' exit'); });
+    if(comp.dtag){ A(K,'vlan '+NAT,!cfg.dtag?'Double tagging defence: the unused native VLAN '+NAT+' must exist on every switch of the trunk':null); A(K,' name NATIVE-UNUSED'); A(K,' exit'); }
+    if(cfg.unusedShut&&!(comp.dtag&&UNU===NAT)){ A(K,'vlan '+UNU,(comp.dtag&&!/^\d+$/.test(String(cfg.unusedVlan||'').trim()))?'Unused ports go into their own VLAN '+UNU+': the native VLAN '+NAT+' must not be given to any access port':null); A(K,' name UNUSED'); A(K,' exit'); }
+    if(comp.dtag) A(K,'vlan dot1q tag native',!cfg.dtag?'Double tagging defence is ticked on another switch of this trunk group; it must match on both ends':null);
+    var l3s=comp.sw.filter(function(x){return x.type==='l3sw';}).sort(nameSort), pvl=allowed.filter(function(v){return v!==NAT&&v!=='1';});
+    var rootAuto=isL3&&C.red&&trunks.length&&pvl.length, rootV=pvl.length?pvl:['1'];
+    if(cfg.stpRoot) A(K,'spanning-tree vlan '+rootV.join(',')+' root primary');
+    else if(rootAuto) A(K,'spanning-tree vlan '+pvl.join(',')+' root '+(l3s[0]===d?'primary':'secondary'));
+    else if(cfg.rootGuard&&!comp.sw.some(function(x){return x.cfg.stpRoot;})) A(K,'spanning-tree vlan '+rootV.join(',')+' root primary','Root guard blocks a port that hears a better root. This switch must therefore be the root itself, or its own downlinks would be blocked');
+    var hsrpSegs=C.segs.filter(function(s){return s.hsrp&&s.members.some(function(m){return m.d===d&&m.kind==='svi';});});
+    var active=function(s){ var sv=s.members.filter(function(m){return m.kind==='svi';}).sort(function(a,b){return nameSort(a.d,b.d);}); return sv[0]&&sv[0].d===d; };
+    var trackOn=isL3&&st.opts.track&&hsrpSegs.some(active), up=null;
+    if(trackOn){ var rr=C.rt[d.id]; up=(rr&&rr.def&&rr.def.my&&rr.def.my.kind==='routed')?rr.def.my.port:(routed[0]?routed[0].port:null); if(up){ A(K,'track 1 interface '+up+' line-protocol'); A(K,' exit'); } else trackOn=false; }
+    /* uplink HSRP active switch: also track its PC VLAN interfaces, so a pulled downlink moves the uplink address too (rack 1D test, 29 Nov) */
+    var svTrack=[]; if(isL3&&st.opts.track){ var upSeg=null; routed.forEach(function(e){ var s0=C.segOf[d.id+'|'+e.port]; if(s0&&s0.shsrp&&s0.shsrp.act.key===d.id+'|'+e.port) upSeg=s0; });
+      if(upSeg) hsrpSegs.filter(active).forEach(function(s1,i){ var n=i+2; A(K,'track '+n+' interface Vlan'+s1.vlan+' line-protocol','If a cable to the access switch is pulled, this switch loses VLAN '+s1.vlan+'. Tracking it lowers this switch\'s uplink priority so the other L3 switch takes over the uplink address and the replies follow.'); A(K,' exit'); svTrack.push(n); }); }
+    if(snoopV.length){ var sw=(anyD('dai')||anyD('ipsg')||anyD('ipsgm'))&&!(anyD('starv')||anyD('rogue'))?'DAI and IP Source Guard check packets against the DHCP snooping table, so snooping must be on for the same VLAN':null;
+      A(K,'ip dhcp snooping',sw); A(K,'ip dhcp snooping vlan '+snoopV.join(','),sw,true); A(K,'no ip dhcp snooping information option','Stops option 82 being added, which would make the DHCP relay drop the requests'); if(cfg.snoopMac) A(K,'ip dhcp snooping verify mac-address'); K.ver.push('show ip dhcp snooping','show ip dhcp snooping binding'); }
+    if(daiV.length){ A(K,'ip arp inspection vlan '+daiV.join(',')); K.ver.push('show ip arp inspection vlan '+daiV.join(',')); }
+    var sh=(cfg.staticHosts||[]).filter(function(h){return ip2n(h.ip)!==null&&String(h.mac||'').trim();});
+    var shD=sh.filter(function(h){return daiV.indexOf(String(h.vlan))>=0;});
+    if(shD.length){ A(K,'arp access-list STATIC-HOSTS'); shD.forEach(function(h){ A(K,' permit ip host '+h.ip+' mac host '+h.mac); }); A(K,' exit'); uniq(shD.map(function(h){return String(h.vlan);})).forEach(function(v){ A(K,'ip arp inspection filter STATIC-HOSTS vlan '+v); }); }
+    sh.forEach(function(h){ var rg=h.port?rangeOfPort(rs,expandPort(h.port)):null; if(rg&&(rg.r.d.ipsg||rg.r.d.ipsgm)) A(K,'ip source binding '+h.mac+' vlan '+rg.vlan+' '+h.ip+' interface '+expandPort(h.port)); });
+    var err=String(cfg.errSec||'').trim();
+    if(err){ var n0=K.L.length; if(anyD('mac')) A(K,'errdisable recovery cause psecure-violation'); if(anyD('bpdu')) A(K,'errdisable recovery cause bpduguard'); if(anyD('starv')) A(K,'errdisable recovery cause dhcp-rate-limit'); if(anyD('dai')&&String(cfg.daiRate||'').trim()) A(K,'errdisable recovery cause arp-inspection');
+      if(K.L.length>n0) A(K,'errdisable recovery interval '+err); else C.warn('Errdisable recovery is set but no defence that shuts a port is ticked.',d.name); K.ver.push('show interfaces status err-disabled'); }
+    if(t3) t3.pre.forEach(function(l){A(K,l);});
+    // routed ports (L3 switch)
+    routed.forEach(function(e){ var x=ipS(d.id+'|'+e.port), s=C.segOf[d.id+'|'+e.port]; A(K,'interface '+e.port); A(K,' no switchport');
+      t3merge(K,t3,e.port,[],x?' ip address '+x.ip+' '+x.mask:null).forEach(function(l){A(K,l);});
+      if(s&&s.shsrp&&(s.shsrp.act.key===d.id+'|'+e.port||s.shsrp.sby.key===d.id+'|'+e.port)){ var w='Must still work when one L3 switch is down. The router and firewall send to one virtual address ('+s.shsrp.virt+', the last usable address) that whichever switch is alive answers. With one route per switch, replies can go to the dead one. To turn it off: right-click the L3 switch, Uplink HSRP = Off'; A(K,' standby 1 ip '+s.shsrp.virt,w); if(s.shsrp.act.key===d.id+'|'+e.port) A(K,' standby 1 priority 110',w,true); A(K,' standby 1 preempt',w,true); if(s.shsrp.act.key===d.id+'|'+e.port) svTrack.forEach(function(n){ A(K,' standby 1 track '+n+' decrement 20','Uplink HSRP follows the PC VLANs: see the track lines above.'); }); }
+      if(t3&&t3.ifs[e.port]) t3.ifs[e.port].lines.forEach(function(l){A(K,l);});
+      A(K,' no shutdown'); A(K,' exit'); });
+    // trunks, grouped
+    var groups=[], gmap={};
+    function grp(key,port,lines){ if(!gmap[key]){ gmap[key]={ports:[],lines:lines}; groups.push(gmap[key]); } gmap[key].ports.push(port); }
+    trunks.forEach(function(e){ var a=[]; if(pt&&isL3) a.push({s:' switchport trunk encapsulation dot1q   !PT'}); a.push({s:' switchport mode trunk'}); if(allowed.length) a.push({s:' switchport trunk allowed vlan '+allowed.join(',')});
+      if(comp.dtp&&anyD('dtp')) a.push({s:' switchport nonegotiate'});
+      if(comp.dtag) a.push({s:' switchport trunk native vlan '+NAT,why:cfg.dtag?null:'Double tagging defence: the native VLAN must be the unused VLAN '+NAT+' on both ends of every trunk'});
+      if(cfg.rootGuard&&e.o.d.type==='l2sw') a.push({s:' spanning-tree guard root'});
+      if(snoopV.length) a.push({s:' ip dhcp snooping trust',why:'Uplinks must be trusted or DHCP offers are dropped and no PC gets an address'});
+      if(daiV.length) a.push({s:' ip arp inspection trust',why:'Uplinks must be trusted or ARP replies from the gateway are dropped'});
+      a.push({s:' no shutdown'},{s:' exit'}); grp('T'+a.map(function(x){return x.s;}).join('|'),e.port,a); });
+    // access ports to routers / firewall / L3 switch routed ports (shared segment), and hosts outside any range
+    acc.forEach(function(e){ if(e.rg) return; var host=isHost(e.o.d), a=[{s:' switchport mode access'},{s:' switchport access vlan '+e.vlan}]; if(host) a.push({s:' spanning-tree portfast'});
+      var trustIt=!host||(e.o.d.cfg.roles&&e.o.d.cfg.roles.dhcp);
+      if(trustIt&&snoopV.indexOf(e.vlan)>=0) a.push({s:' ip dhcp snooping trust',why:'The port towards the DHCP server / gateway must be trusted'}); if(!host&&daiV.indexOf(e.vlan)>=0) a.push({s:' ip arp inspection trust',why:'The port towards the gateway must be trusted'});
+      a.push({s:' no shutdown'},{s:' exit'}); grp('A'+a.map(function(x){return x.s;}).join('|'),e.port,a); });
+    groups.forEach(function(g){ A(K,ifaceCmdPorts(g.ports)); g.lines.forEach(function(x){ A(K,x.s,x.why); }); });
+    // PC ranges
+    rs.forEach(function(x){ var q=x.r.d; A(K,ifaceCmd(x.pr.parts)); A(K,' switchport mode access'); A(K,' switchport access vlan '+x.vlan); A(K,' spanning-tree portfast');
+      if(q.dtp) A(K,' switchport nonegotiate'); if(q.bpdu) A(K,' spanning-tree bpduguard enable');
+      if(q.mac||q.ipsgm) A(K,' switchport port-security',(q.ipsgm&&!q.mac)?'IP + MAC spoofing: IP Source Guard can only check MAC addresses when port security is on':null);
+      if(q.mac){ if(/^\d+$/.test(String(cfg.psMax||'').trim())) A(K,' switchport port-security maximum '+String(cfg.psMax).trim()); A(K,' switchport port-security violation '+(cfg.psViol||'shutdown')); if(cfg.psSticky) A(K,' switchport port-security mac-address sticky'); }
+      if(q.starv) A(K,' ip dhcp snooping limit rate '+(cfg.starvRate||'10'));
+      if(q.dai&&String(cfg.daiRate||'').trim()) A(K,' ip arp inspection limit rate '+cfg.daiRate);
+      if(q.ipsgm) A(K,' ip verify source mac-check'); else if(q.ipsg) A(K,' ip verify source');
+      A(K,' no shutdown'); A(K,' exit');
+      if(q.ipsg||q.ipsgm) K.ver.push('show ip verify source'); if(q.mac||q.ipsgm) K.ver.push('show port-security interface '+x.pr.ports[0]); if(q.bpdu) K.ver.push('show spanning-tree interface '+x.pr.ports[0]+' detail'); });
+    acc.forEach(function(e){ if(!e.rg||!isHost(e.o.d)) return; var q=e.rg.r.d; if(!(q.dai||q.ipsg||q.ipsgm)) return; var hs=C.segOf[e.o.d.id+'|'+e.o.port]; if(!hs||C.hostMode(e.o.d,hs)!=='static') return;
+      var hip=C.devIp(e.o.d), listed=(cfg.staticHosts||[]).some(function(h){ return (h.port&&expandPort(h.port)===e.port)||(hip&&h.ip===hip); }); if(!listed) C.warn(e.o.d.name+' has a static IP on '+shortPort(e.port)+', where '+(q.dai?'ARP poisoning defence (DAI)':'IP Source Guard')+' is ticked. It is not in the DHCP snooping table, so the switch will block it. Right-click '+d.name+' → Switch-wide options → add it under "Hosts with a static IP" (IP, MAC, VLAN, port).',d.name); });
+    // ports inside a range that go to a server / router and need trust
+    acc.forEach(function(e){ if(!e.rg) return; var host=isHost(e.o.d), need=(host&&e.o.d.cfg.roles&&e.o.d.cfg.roles.dhcp)||!host; if(!need) return; var a=[]; if(snoopV.indexOf(e.vlan)>=0) a.push(' ip dhcp snooping trust'); if(!host&&daiV.indexOf(e.vlan)>=0) a.push(' ip arp inspection trust'); if(!a.length) return;
+      A(K,'interface '+e.port); a.forEach(function(l){ A(K,l,e.o.d.name+' is plugged into this port, so it must be trusted'); }); A(K,' exit'); });
+    if(cfg.unusedShut){ var model=MODELS[pt?'pt':'real'][d.type], usedP={}; ends.forEach(function(e){usedP[e.port]=1;}); rs.forEach(function(x){ x.pr.ports.forEach(function(p){usedP[p]=1;}); });
+      var un=(model.main||model.ports).filter(function(p){return !usedP[p];}); if(un.length){ A(K,ifaceCmd(compress(un))); A(K,' switchport mode access'); A(K,' switchport access vlan '+UNU); A(K,' shutdown'); A(K,' exit'); } }
+    // SVIs (L3 switch)
+    if(isL3) memOf(d,['svi']).sort(function(a,b){return (+a.port.replace('Vlan',''))-(+b.port.replace('Vlan',''));}).forEach(function(m){ var x=ipS(m.key), s=m.seg, v=m.port.replace('Vlan',''); A(K,'interface '+m.port); if(x) A(K,' ip address '+x.ip+' '+x.mask);
+      var h=C.dhcp.helper[m.key]; if(h) A(K,' ip helper-address '+h.ip,h.why);
+      if(s.hsrp){ A(K,' standby '+v+' ip '+s.virt); if(active(s)) A(K,' standby '+v+' priority 110'); A(K,' standby '+v+' preempt'); if(trackOn&&active(s)) A(K,' standby '+v+' track 1 decrement 20'); }
+      A(K,' no shutdown'); A(K,' exit'); });
+    // management SVI (L2 switch)
+    if(!isL3){ var mm=memOf(d,['mgmt'])[0]; if(mm){ var mx=ipS(mm.key); if(mx){ A(K,'interface '+mm.port); A(K,' ip address '+mx.ip+' '+mx.mask); A(K,' no shutdown'); A(K,' exit'); if(mm.seg.gw) A(K,'ip default-gateway '+mm.seg.gw); } else C.warn('Management VLAN '+d.cfg.mgmtVlan+': type the management IP as IP/prefix.',d.name); } }
+    t3rest(K,t3);
+    if(String(cfg.spanSrc||'').trim()&&String(cfg.spanDst||'').trim()){ A(K,'monitor session 1 source interface '+expandPort(cfg.spanSrc)); A(K,'monitor session 1 destination interface '+expandPort(cfg.spanDst)); K.ver.push('show monitor session 1'); }
+    if(isL3){ dhcpPools(K,d); routes(K,d); }
+    if(t3){ t3.post.forEach(function(l){A(K,l);}); K.part2=t3.part2; K.ver=K.ver.concat(t3.ver); if(t3.any&&!isL3&&!memOf(d,['mgmt']).length&&t3.flows.length) C.warn(d.name+' has no IP address. Give it a management VLAN and IP (right-click it) so it can reach the server.',d.name); }
+    acls(K,d); extraLines(K,d); A(K,'end'); if(st.opts.save) A(K,'copy running-config startup-config');
+    if(trunks.length) K.ver.unshift('show interfaces trunk'); if(stp) K.ver.push('show spanning-tree vlan '+(pvl[0]||own[0]||'1')); if(hsrpSegs.length) K.ver.push('show standby brief'); if(routes3) K.ver.unshift('show ip interface brief'); if(rs.length||vl.length) K.ver.unshift('show vlan brief');
+    if(transit){ K.ver.push('show interfaces status'); }
+    K.ver=uniq(K.ver); return K; }
+  function rangeOfPort(rs,port){ for(var i=0;i<rs.length;i++) if(rs[i].set[port]) return rs[i]; return null; }
+
+  /* ---- routers ---- */
+  function genRouter(d){ var K=Cfg(d), cfg=d.cfg, t3=T3[d.id], isEdge=C.edges.indexOf(d)>=0, mem=memOf(d,['l3']), A0=C.A;
+    mem.sort(function(a,b){ return ((a.seg.kind==='wan'?0:1)-(b.seg.kind==='wan'?0:1))||portSort(a.port,b.port); });
+    K.role=isEdge?'edge router (ISP link, NAT)':(cfg.dhcpServer?'internal router, DHCP server':'internal router');
+    A(K,'enable'); A(K,'configure terminal'); A(K,'hostname '+d.name);
+    var poolOk=!!(A0.pub&&A0.pool1&&A0.pool2)&&!cfg.patIf, pubNet=A0.pub, statUsed={};
+    if(isEdge&&poolOk){ var p1=ip2n(A0.pool1), p2=ip2n(A0.pool2), sn=ip2n(A0.stat); if(sn!==null&&p1!==null&&p2!==null&&sn>=p1&&sn<=p2&&pubWebs.length) C.warn('The web server\'s public address '+A0.stat+' is inside the NAT pool '+A0.pool1+' – '+A0.pool2+'. Keep it outside: end the pool one address earlier, or pick another static address (Appendix A box).',d.name); if(pubNet&&p2!==null&&(p2>=pubNet.bcn||p1<=pubNet.netn)) C.warn('The NAT pool '+A0.pool1+' – '+A0.pool2+' includes the network or broadcast address of '+pubNet.key+'. Usable: '+pubNet.first+' – '+pubNet.last+'.',d.name); }
+    var asl=[];
+    if(cfg.antiSpoof){ var inM=mem.filter(function(m){ return m.seg.kind!=='wan'&&!vrfPort(d,m.port); });
+      inM.forEach(function(m,i){ var segs=insideSegs.filter(function(s){ if(s===m.seg) return true; if(s.rm.some(function(x){return x.d===d;})) return false; var l=C.lookup(d.id,ip2n(s.net.first)); return !!(l&&l.my&&l.my.key===m.key&&!l.isp); });
+        asl.push({name:inM.length>1?'ANTI-SPOOF-'+(i+1):'ANTI-SPOOF',m:m,segs:segs}); });
+      asl.forEach(function(a){ A(K,'ip access-list extended '+a.name); var n=10; if(a.m.seg.dhcp&&a.m.seg.kind==='vlan'||(a.m.seg.hosts||[]).some(function(h){ return C.hostMode(h.d,a.m.seg)==='dhcp'; })){ A(K,' 5 permit udp any eq bootpc any eq bootps','DHCP requests come from 0.0.0.0, so they must be permitted before the anti-spoofing rules'); }
+        a.segs.forEach(function(s){ A(K,' '+n+' permit ip '+s.net.net+' '+s.net.wc+' any'); n+=10; }); A(K,' '+Math.max(100,n)+' deny ip any any log'); A(K,' exit'); });
+      if(asl.length>1) C.note(K.name,'ANTI-SPOOF-1 … '+asl.length,'One list per inside interface: each port only accepts the subnets that really sit behind it, so one inside subnet cannot spoof another'); if(asl.length) K.ver.push('show access-lists'); }
+    var bogon=[' 5 permit ip host '+(A0.isp||'<ISP_IP>')+' any',' 10 deny ip host 0.0.0.0 any',' 15 deny ip 127.0.0.0 0.255.255.255 any',' 20 deny ip 192.0.2.0 0.0.0.255 any',' 25 deny ip 224.0.0.0 31.255.255.255 any',' 30 deny ip 10.0.0.0 0.255.255.255 any',' 35 deny ip 172.16.0.0 0.15.255.255 any',' 40 deny ip 192.168.0.0 0.0.255.255 any'].concat(pubNet?[' 50 deny ip '+pubNet.net+' '+pubNet.wc+' any']:[]);
+    var atkPorts=(cfg.edgeIn&&!isEdge)?mem.filter(function(m){ return m.seg.members.some(function(x){return x.d.type==='attacker';}); }):[];
+    if(cfg.edgeIn&&!isEdge){ if(!atkPorts.length) C.warn('Ping sweep / port scan defence on '+d.name+': it has no ISP link. Cable an Attacker to the port the scans come from, and the ACL is applied there.',d.name);
+      else { A(K,'ip access-list extended EDGE-IN'); webs.filter(function(w){return w.ip;}).forEach(function(w){ A(K,' permit tcp any host '+w.ip+' eq www'); });
+        insideSegs.filter(function(s){ return atkPorts.every(function(m){return m.seg!==s;})&&(s.rm.some(function(x){return x.d===d;})||C.firstHops(d.id,uniq(s.rm.map(function(x){return x.d.id;}))).length); }).forEach(function(s){ A(K,' permit tcp any '+s.net.net+' '+s.net.wc+' established'); });
+        A(K,' deny ip any any'); A(K,' exit'); K.ver.push('show access-lists'); } }
+    var wanM=mem.filter(function(m){return m.seg.kind==='wan';})[0], wanIp=wanM?ipS(wanM.key):null, tgt=(cfg.patIf&&wanIp)?('host '+wanIp.ip):(pubNet?pubNet.net+' '+pubNet.wc:null);
+    if(cfg.edgeIn&&isEdge){ A(K,'ip access-list extended EDGE-IN'); if(cfg.bogonIn) bogon.forEach(function(l){A(K,l);});
+      if(pubWebs.length&&A0.stat) A(K,' permit tcp any host '+A0.stat+' eq www'); if(tgt){ A(K,' permit tcp any '+tgt+' established'); A(K,' permit udp any eq domain '+tgt); A(K,' permit icmp any '+tgt+' echo-reply'); }
+      if(t3) t3.flows.forEach(function(f){ var l=C.lookup(d.id,ip2n(f.toIp)); if(l&&(l.isp||(l.connected&&l.seg.kind==='wan'))) A(K,' permit '+f.proto+' host '+f.toIp+' eq '+f.port+' any','EDGE-IN would drop the '+f.what+' replies from '+f.toIp+', so they are permitted'); });
+      A(K,' deny ip any any'); A(K,' exit'); K.ver.push('show access-lists'); if(!tgt) C.warn('EDGE-IN needs the public address block from Appendix A.',d.name); }
+    else if(cfg.bogonIn&&isEdge){ A(K,'ip access-list extended EDGE-ANTISPOOF'); bogon.forEach(function(l){A(K,l);}); A(K,' 60 permit ip any any'); A(K,' exit'); K.ver.push('show access-lists'); }
+    if(t3) t3.pre.forEach(function(l){A(K,l);});
+    mem.forEach(function(m){ var x=ipS(m.key), wan=m.seg.kind==='wan'; A(K,'interface '+m.port);
+      t3merge(K,t3,m.port,[],x?' ip address '+x.ip+' '+x.mask:null).forEach(function(l){A(K,l);});
+      if(isEdge&&!vrfPort(d,m.port)) A(K,wan?' ip nat outside':' ip nat inside');
+      if(vrfPort(d,m.port)){}
+      else if(wan){ if(cfg.edgeIn&&isEdge){ A(K,' ip access-group EDGE-IN in'); A(K,' no ip unreachables'); } else if(cfg.bogonIn) A(K,' ip access-group EDGE-ANTISPOOF in'); }
+      else { var mya=asl.filter(function(a){return a.m===m;})[0]; if(mya) A(K,' ip access-group '+mya.name+' in'); if(atkPorts.indexOf(m)>=0){ A(K,' ip access-group EDGE-IN in'); A(K,' no ip unreachables'); } if(cfg.smurf) A(K,' no ip directed-broadcast'); }
+      var h=C.dhcp.helper[m.key]; if(h) A(K,' ip helper-address '+h.ip,h.why);
+      if(t3&&t3.ifs[m.port]) t3.ifs[m.port].lines.forEach(function(l){A(K,l);});
+      A(K,' no shutdown'); A(K,' exit'); });
+    t3rest(K,t3);
+    dhcpPools(K,d);
+    if(isEdge){ var wm=mem.filter(function(m){return m.seg.kind==='wan';})[0];
+      var ins=insideFor(d); if(ins.length){ A(K,'ip access-list standard NAT-INSIDE'); ins.forEach(function(s){ A(K,' permit '+s.net.net+' '+s.net.wc); }); A(K,' exit');
+        if(poolOk){ A(K,'ip nat pool PUBLIC '+A0.pool1+' '+A0.pool2+' netmask '+(pubNet?pubNet.mask:'255.255.255.248')); A(K,'ip nat inside source list NAT-INSIDE pool PUBLIC overload'); }
+        else if(wm) A(K,'ip nat inside source list NAT-INSIDE interface '+wm.port+' overload');
+        C.note(K.name,'NAT-INSIDE + PUBLIC pool (overload)','Inside hosts reach the Internet through '+K.name+'. Every inside subnet is in NAT-INSIDE; the pool is the Appendix A public block'); }
+      pubWebs.forEach(function(w,i){ if(i===0&&A0.stat) A(K,'ip nat inside source static '+w.ip+' '+A0.stat,'Outside users reach the web server '+w.d.name+' at the public address '+A0.stat+' (the address outside the pool)'); else C.warn('Only one public static address is known. Add the static NAT for '+w.d.name+' by hand.',d.name); });
+      K.ver.push('show ip nat translations'); }
+    routes(K,d);
+    if(t3){ t3.post.forEach(function(l){A(K,l);}); K.part2=t3.part2; K.ver=K.ver.concat(t3.ver); }
+    acls(K,d); extraLines(K,d); A(K,'end'); if(st.opts.save) A(K,'copy running-config startup-config'); K.ver.unshift('show ip interface brief'); K.ver=uniq(K.ver); return K; }
+
+  /* ---- firewall ---- */
+  function genFw(F){ var K=Cfg(F), cfg=F.cfg, zl=C.zlist(F).slice(), x=FX[F.id], r=C.rt[F.id], isEdge=C.edges.indexOf(F)>=0, A0=C.A; K.role='firewall';
+    var co={outside:0,dmz:1,inside:2}; zl.sort(function(a,b){ return (co[a.cls]-co[b.cls])||portSort(a.port,b.port); });
+    function zoneForIp(ip){ var l=C.lookup(F.id,ip2n(ip)); return l&&l.my?zk(F,l.my.key):null; }
+    A(K,'enable'); A(K,'configure terminal'); A(K,'hostname '+F.name);
+    if(!pt&&zl.some(function(z){return z.name==='inside';})) AA(K,['interface Vlan1',' no nameif',' no security-level',' no ip address',' exit'],'After a reset the FPR1010 keeps "nameif inside" on Vlan1. It must be cleared before a physical port can be named inside');
+    if(!pt) A(K,'clear configure nat','A factory-default FPR1010 has "nat (any,outside) dynamic interface". With it, outside users cannot reach a server behind the firewall. This clears it; it does nothing if the rule is not there');
+    zl.forEach(function(z){ var ip=ipS(z.m.key); A(K,'interface '+z.port); if(!pt) A(K,' no switchport'); A(K,' nameif '+z.name); A(K,' security-level '+z.level); if(ip) A(K,' ip address '+ip.ip+' '+ip.mask); A(K,' no shutdown'); A(K,' exit'); });
+    if(x.same) A(K,'same-security-traffic permit inter-interface',x.same.charAt(0).toUpperCase()+x.same.slice(1)+'. That is dropped unless this command is set'); else if(cfg.sameSec) A(K,'same-security-traffic permit inter-interface');
+    var nr=0;
+    if(r&&r.def){ var dz=zk(F,r.def.my.key); A(K,'route '+(dz?dz.name:'outside')+' 0.0.0.0 0.0.0.0 '+r.def.nh+met); nr++; }
+    if(r) r.routes.forEach(function(q){ var z=zk(F,q.hops[0].my.key); A(K,'route '+(z?z.name:'inside')+' '+q.net.net+' '+q.net.mask+' '+q.nhs[0]+met); nr++; });
+    if(nr) C.note(K.name,nr+' route'+(nr>1?'s':''),'A default route towards the Internet and one route to every inside subnet '+K.name+' is not connected to. Worked out from the cabling');
+    if(isEdge){ var oz=zl.filter(function(z){return z.cls==='outside';})[0], kz={}, k=0; insideFor(F).forEach(function(s){ var z=zoneForIp(s.net.first); if(!z||!oz||z===oz) return; k++; var n=(kz[z.name]=(kz[z.name]||0)+1); AA(K,['object network '+(z.name.toUpperCase())+'-NET'+(n>1?'-'+n:''),' subnet '+s.net.net+' '+s.net.mask,' nat ('+z.name+','+oz.name+') dynamic interface',' exit'],k===1?K.name+' faces the ISP itself, so the NAT is written on the firewall':null); });
+      pubWebs.forEach(function(w,i){ var z=zoneForIp(w.ip); if(!z||!oz||i>0||!A0.stat) return; AA(K,['object network WEB-SERVER',' host '+w.ip,' nat ('+z.name+','+oz.name+') static '+A0.stat,' exit'],'Outside users reach the web server at the public address '+A0.stat); }); }
+    x.order.forEach(function(n){ var a=x.acl[n]; a.lines.forEach(function(l){ A(K,l.s,l.why); }); });
+    if(pt&&!cfg.scan){ var oz2=zl.filter(function(z){return z.cls==='outside';})[0]; if(oz2){ if(!x.acl['OUTSIDE-IN']){ x.acl['OUTSIDE-IN']={zone:oz2,lines:[]}; x.order.push('OUTSIDE-IN'); } A(K,'access-list OUTSIDE-IN extended permit icmp any any   !PT'); } }
+    x.order.forEach(function(n){ var a=x.acl[n]; A(K,'access-group '+n+' in interface '+a.zone.name); if(a.zone.cls!=='outside') C.warn(F.name+': the ACL '+n+' on zone '+a.zone.name+' replaces the default "higher to lower is allowed" rule for that zone. Traffic that '+a.zone.name+' starts towards lower zones now also needs a permit line.',F.name); });
+    if(pt){ zl.forEach(function(z){ if(z.cls!=='dmz') return; var n=z.name.toUpperCase()+'-IN'; if(x.acl[n]) return; var web=z.web; (web?['access-list '+n+' extended permit tcp any eq www any   !PT']:['access-list '+n+' extended permit udp any eq 67 any   !PT','access-list '+n+' extended permit tcp any eq 49 any   !PT']).concat(['access-list '+n+' extended permit icmp any any   !PT','access-group '+n+' in interface '+z.name+'   !PT']).forEach(function(l){A(K,l);}); }); }
+    var ozn=(zl.filter(function(z){return z.cls==='outside';})[0]||{name:'outside'}).name;
+    if(cfg.scan){ A(K,'icmp deny any '+ozn); if(cfg.shun){ A(K,'threat-detection basic-threat'); A(K,'threat-detection scanning-threat shun'); A(K,'threat-detection scanning-threat shun duration 3600'); } }
+    if((cfg.slow||cfg.syn)&&pt) C.warn('Packet Tracer\'s ASA has no connection limits, so the '+(cfg.syn?'SYN flood':'Slowloris')+' defence is left out in Packet Tracer mode. Switch Platform to Real rack to see those lines, and test them on the rack.',F.name);
+    if((cfg.slow||cfg.syn)&&!pt){ var ws=webs.filter(function(w){return w.ip;}); if(!ws.length) C.warn((cfg.slow?'Slowloris':'SYN flood')+' defence needs the web server: tick the Web role on the server and give it an IP.',F.name);
+      else { ws.forEach(function(w){ A(K,'access-list WEB-TRAFFIC extended permit tcp any host '+w.ip+' eq www'); if(cfg.https) A(K,'access-list WEB-TRAFFIC extended permit tcp any host '+w.ip+' eq https'); }); A(K,'class-map WEB-CLASS'); A(K,' match access-list WEB-TRAFFIC'); A(K,' exit'); A(K,'policy-map WEB-POLICY'); A(K,' class WEB-CLASS');
+        function nv(v,dflt){ v=String(v==null?'':v).trim(); return /^\d+$/.test(v)?v:dflt; }
+        if(cfg.syn) A(K,'  set connection embryonic-conn-max '+nv(cfg.synMax,'50')+' per-client-embryonic-max '+nv(cfg.synPer,'5')); if(cfg.slow) A(K,'  set connection conn-max '+nv(cfg.connMax,'100')+' per-client-max '+nv(cfg.connPer,'5')); if(cfg.idle) A(K,'  set connection timeout idle '+(/^\d+:\d\d:\d\d$/.test(String(cfg.idleT||'').trim())?String(cfg.idleT).trim():'0:05:00'));
+        A(K,'  exit'); A(K,' exit'); A(K,'service-policy WEB-POLICY interface '+ozn); if(cfg.intercept) A(K,'threat-detection statistics tcp-intercept'); K.ver.push('show service-policy interface '+ozn); } }
+    var icmp=(cfg.icmp===true||cfg.icmp==='on')||((cfg.icmp==='auto'||cfg.icmp==null)&&zl.length>=2);
+    if(icmp){ var w2=(cfg.icmp==='auto'||cfg.icmp==null)?'Ping replies are dropped by the firewall unless ICMP is inspected. Untick it on '+F.name+' if pings through the firewall are not tested':null;
+      if(pt){ A(K,'class-map inspection_default   !PT'); A(K,' match default-inspection-traffic   !PT'); A(K,' exit'); }
+      A(K,'policy-map global_policy',w2); A(K,' class inspection_default',w2,true); A(K,'  inspect icmp',w2,true); A(K,'  exit',w2,true); if(!pt) A(K,' exit',w2,true); /* Packet Tracer leaves both levels with one exit */ if(pt) A(K,'service-policy global_policy global   !PT'); }
+    var t3=t3asa(C,F,zoneForIp); t3.post.forEach(function(l){A(K,l);}); if(t3.any) C.note(K.name,'Topic 3 on the firewall','These lines use ASA syntax (Master Blocks T2, T8, T9-ASA, T10-B). It differs from the router syntax, so test it on the rack');
+    acls(K,F); extraLines(K,F); A(K,'end'); if(st.opts.save) A(K,'write memory');
+    K.ver=['show interface ip brief','show nameif','show route'].concat(x.order.length?['show access-list']:[],['show conn'],K.ver,t3.ver); K.ver=uniq(K.ver); return K; }
+
+  /* ---- order + build ---- */
+  var order=[];
+  var l2=st.devices.filter(function(d){return d.type==='l2sw';}).sort(nameSort);
+  l2.filter(function(d){return (C.ranges[d.id]||[]).length;}).forEach(function(d){order.push(d);}); l2.filter(function(d){return !(C.ranges[d.id]||[]).length;}).forEach(function(d){order.push(d);});
+  st.devices.filter(function(d){return d.type==='l3sw';}).sort(nameSort).forEach(function(d){order.push(d);});
+  st.devices.filter(function(d){return d.type==='router'&&C.edges.indexOf(d)<0;}).sort(nameSort).forEach(function(d){order.push(d);});
+  st.devices.filter(function(d){return d.type==='fw';}).sort(nameSort).forEach(function(d){order.push(d);});
+  st.devices.filter(function(d){return d.type==='router'&&C.edges.indexOf(d)>=0;}).sort(nameSort).forEach(function(d){order.push(d);});
+  var configs=order.map(function(d){ return isSwitch(d)?genSwitch(d):d.type==='fw'?genFw(d):genRouter(d); });
+  if(C.red&&st.opts.redundancy==='auto') C.note('Topology','Redundancy: rapid-pvst + STP root'+(C.hsrpPossible?' + HSRP':''),'Auto-detected: '+(C.hsrpPossible?'two L3 switches serve the same VLANs':'the switches form a loop')+'. Untick Redundancy on the L3 switch if the question does not ask for it');
+  if(C.pt) C.warn('Packet Tracer mode: lines ending in !PT are PT-only. Never type them on the real rack.');
+  Object.keys(S).forEach(function(k){ if(S[k]===SECRETS[k]){ var used=configs.some(function(c){return c.L.some(function(l){return l.s.indexOf(S[k])>=0;})||c.part2.some(function(l){return l.indexOf(S[k])>=0;});}); if(used) C.assumedSecrets=(C.assumedSecrets||[]).concat([k]); } });
+  if(C.assumedSecrets) C.warn('Assumed values still in the configs ('+C.assumedSecrets.map(function(k){return {user:'username',pass:'password',enable:'enable secret',tacKey:'TACACS+ key',radKey:'RADIUS key',domain:'domain name',ntpKey:'NTP key'}[k];}).join(', ')+'). Change them in "Names and secrets" if the paper gives its own.');
+  C.FX=FX; C.webs=webs;
+  return {configs:configs,order:order};
+}

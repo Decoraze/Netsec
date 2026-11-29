@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ICT2217 Topology Config Builder</title>
+<style>
+/*CSS*/
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">ICT2217 Topology → Config</div>
+  <div class="tb">
+    <button id="bNew" title="Empty canvas">New</button>
+    <span class="lbl">Load:</span>
+    <button data-preset="A1" title="AY2024-25 Question 1">Past Q1</button>
+    <button data-preset="A2" title="AY2024-25 Question 2">Past Q2</button>
+    <button data-preset="A3" title="AY2024-25 Question 1 + 2 + 3 joined">Past Q1+Q2+Q3</button>
+    <button data-preset="B" title="This year's written paper (assumed addresses)">This year</button>
+    <span class="lbl">|</span>
+    <button id="bUndo" title="Ctrl+Z">Undo</button>
+    <button id="bExport">Export</button>
+    <button id="bImport">Import</button><input type="file" id="fImport" accept=".json,application/json" hidden>
+    <span class="lbl">Platform</span>
+    <select id="plat" aria-label="Platform"><option value="real">Real rack</option><option value="pt">Packet Tracer</option></select>
+    <span id="saved"></span>
+  </div>
+  <nav><a href="#sDraw">1 Draw</a><a href="#sAddr">2 Addresses</a><a href="#sOut">3 Results</a></nav>
+</header>
+<main>
+<div id="err"></div>
+
+<section id="sDraw">
+<h2><span class="step">1</span>Draw the topology <small>Drag a device in. Press <b>Cable</b>, click two devices and pick their ports. Right-click a device for its settings.</small></h2>
+<div class="work">
+  <aside id="palette" aria-label="Devices"></aside>
+  <div id="canvasWrap">
+    <div class="ctb">
+      <button id="bSelect" class="on" title="Move and select (Esc)">Select / move</button>
+      <button id="bCable" title="Cable mode (C)">Cable</button>
+      <button id="bDel" class="dng" title="Delete the selected item (Delete)">Delete</button>
+      <button id="bHelp" title="Show the how-to again">Help</button>
+      <span id="hint">Drag a device from the left onto the canvas.</span>
+    </div>
+    <svg id="canvas" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Topology canvas"></svg>
+    <div id="picker" hidden></div>
+  </div>
+  <aside id="panel" aria-label="Settings"></aside>
+</div>
+<details class="opt" id="qBox">
+  <summary>Optional: type or paste the question text, and the tool ticks what it finds</summary>
+  <p class="h">Draw the devices first. It looks for the rack, port ranges ("any port G1/0/2-11 … VLAN 10"), attacks, and which device they are on. Every tick appears as a chip you can undo.</p>
+  <textarea id="qText" rows="5" placeholder="e.g. … configure security on SW1 to defend against internal attackers from conducting: DHCP starvation attack on VLAN 10 only …"></textarea>
+  <div class="bar"><button id="bDetect" class="pri">Detect</button><span class="h" id="qInfo"></span></div>
+  <div class="chips" id="qChips"></div>
+  <div id="qIps"></div>
+</details>
+</section>
+
+<section id="sAddr">
+<h2><span class="step">2</span>Addresses <small>Type only what the paper gives. Teal italics are filled in for you, with the rule used.</small></h2>
+<div class="cols">
+  <div>
+    <div class="card" style="margin-bottom:10px">
+      <h3>Paste or type the paper's table (optional)</h3>
+      <p class="h">One row per line: <span class="m">Device Interface IP Mask Gateway DNS</span>. "Suitable IP" and "Refer Appendix A" are understood. A line with no device name continues the device above.</p>
+      <textarea id="tText" rows="5" placeholder="R1 G0/0/1 192.168.30.81 /29 - -&#10;PC-A G1/0/2-11 DHCP /24 192.168.10.1 8.8.8.8&#10;G1/0/13-23 DHCP /24 192.168.20.1 8.8.8.8"></textarea>
+      <div class="bar"><button id="bTable" class="pri">Apply table</button><button id="bAssume" title="Invents subnets for links that still have none, marked as assumed">Assume subnets for blank links</button></div>
+      <ul class="rep" id="tRep"></ul>
+    </div>
+    <div class="tw"><table id="grid"></table></div>
+  </div>
+  <div>
+    <div class="card" style="margin-bottom:10px">
+      <h3>Appendix A (ISP link and public block)</h3>
+      <p class="h" style="margin:2px 0 4px"><b>Exam: set this to the rack you sit at.</b> Racks are first come, first served, so it may not be 1D. If the paper prints its own Appendix A row, choose "Type the row as printed".</p>
+      <div class="bar" style="margin:4px 0">
+        <label class="ck"><input type="radio" name="rmode" value="formula" id="rmF"> Rack formula</label>
+        <label class="ck"><input type="radio" name="rmode" value="raw" id="rmR"> Type the row as printed</label>
+      </div>
+      <div id="rackF" class="bar" style="margin:4px 0">
+        <label>Rack row <select id="rRow"></select></label>
+        <label>column <select id="rCol"></select></label>
+      </div>
+      <div id="rackR" class="g2" hidden>
+        <label class="tx"><span>Edge ISP-facing IP/prefix</span><input type="text" id="rwEdge" placeholder="172.17.9.17/30"></label>
+        <label class="tx"><span>ISP next hop</span><input type="text" id="rwIsp" placeholder="172.17.9.18"></label>
+        <label class="tx"><span>Public block (network/prefix)</span><input type="text" id="rwPub" placeholder="203.149.210.32/29"></label>
+        <label class="tx"><span>Static NAT address</span><input type="text" id="rwStat" placeholder="auto: last usable"></label>
+        <label class="tx"><span>Pool first</span><input type="text" id="rwP1" placeholder="auto"></label>
+        <label class="tx"><span>Pool last</span><input type="text" id="rwP2" placeholder="auto"></label>
+      </div>
+      <p class="m" id="rackOut" style="font-size:12.5px"></p>
+    </div>
+    <div class="card" style="margin-bottom:10px">
+      <h3>Names and secrets</h3>
+      <p class="h">Used on every device. Yellow = still the assumed default.</p>
+      <div class="sec" id="secrets"></div>
+    </div>
+    <div class="card">
+      <h3>Subnet helper</h3>
+      <label class="tx"><span>Any IP/prefix</span><input type="text" id="snIn" value="192.168.50.202/29"></label>
+      <p class="m" id="snOut" style="font-size:12.5px"></p>
+    </div>
+  </div>
+</div>
+</section>
+
+<section id="sOut">
+<h2><span class="step">3</span>Results <small id="outSum"></small></h2>
+<div class="tabs" id="tabs"></div>
+<div id="tabCfg"></div>
+<div id="tabChecks" hidden></div>
+<div id="tabTable" hidden></div>
+<div id="tabDemo" hidden></div>
+<div id="tabWritten" hidden></div>
+</section>
+</main>
+<script>
+/*ENGINE*/
+</script>
+<script>
+/*UI*/
+</script>
+</body>
+</html>

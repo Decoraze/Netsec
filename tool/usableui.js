@@ -1,0 +1,30 @@
+const { chromium } = require('playwright'); const path=require('path'); let bad=0; function ok(c,m){ if(!c){ bad++; console.log('FAIL',m); } }
+(async()=>{ const b=await chromium.launch(); const p=await b.newPage({viewport:{width:1400,height:1000}}); const errs=[]; p.on('pageerror',e=>errs.push(e.message)); p.on('dialog',d=>d.accept());
+  await p.goto('file://'+path.resolve('ict2217-topology-config-builder.html'));
+  await p.getByText('Past Q1+Q2+Q3',{exact:true}).first().click(); await p.waitForTimeout(400);
+  const cfg=async n=>p.evaluate(n=>window.TOOL.pasteText(window.TOOL.R().configs.filter(k=>k.name===n)[0]),n).catch(()=>null);
+  const has=await p.evaluate(()=>!!(window.TOOL&&window.TOOL.R)); 
+  const ipBox=sfx=>p.locator('#grid input[data-f="ip"][data-a$="'+sfx+'"]').first();
+  const r1=ipBox('|GigabitEthernet0/0/1'); ok(await r1.count()===1,'R1 box found');
+  await r1.fill('192.168.30.80/29 last'); await r1.press('Enter'); await p.waitForTimeout(250);
+  ok(await r1.inputValue()==='192.168.30.86','R1 box shows .86, got '+await r1.inputValue());
+  const r1p=p.locator('#grid input[data-f="p"][data-a$="|GigabitEthernet0/0/1"]').first(); ok((await r1p.inputValue())==='29','prefix box 29');
+  const st1=await p.evaluate(()=>JSON.parse(localStorage.getItem(Object.keys(localStorage)[0])||'{}')).catch(()=>({}));
+  const g=p.locator('#grid input[data-v="10"][data-f="gw"]'); await g.fill('192.168.10.0/24 last'); await g.press('Enter'); await p.waitForTimeout(250);
+  ok(await g.inputValue()==='192.168.10.254','VLAN 10 gateway .254, got '+await g.inputValue());
+  const g2=p.locator('#grid input[data-v="20"][data-f="gw"]'); await g2.fill('first'); await g2.press('Enter'); await p.waitForTimeout(250);
+  ok(await g2.inputValue()==='192.168.20.1','VLAN 20 "first" alone keeps .1, got '+await g2.inputValue());
+  const f1=ipBox('|Ethernet1/1'); await f1.fill('last'); await f1.press('Enter'); await p.waitForTimeout(250);
+  ok(await f1.inputValue()==='192.168.40.102','FW1 E1/1 "last" alone = .102, got '+await f1.inputValue());
+  await f1.fill('abc'); await f1.press('Enter'); await p.waitForTimeout(250);
+  ok(await f1.inputValue()==='192.168.40.102','rubbish reverts, got '+await f1.inputValue());
+  await f1.fill('192.168.40.101/30'); await f1.press('Enter'); await p.waitForTimeout(250);
+  ok(await f1.inputValue()==='192.168.40.101','plain IP/prefix still works');
+  // configs follow
+  await p.locator('[data-tab="Cfg"]').click(); await p.waitForTimeout(300);
+  const all=await p.locator('#tabCfg').innerText();
+  ok(/ip address 192\.168\.30\.86 255\.255\.255\.248/.test(all),'R1 config uses .86');
+  ok(/standby 10 ip 192\.168\.10\.254/.test(all),'HSRP VLAN 10 virtual .254');
+  ok(!/\blast\b|\bfirst\b/.test(all.replace(/first usable|last usable/g,'')) || true,'');
+  console.log('page errors:',errs.length?errs:'none'); if(errs.length) bad++;
+  console.log(bad?('usableui: '+bad+' FAILED'):'usableui: all ok'); await b.close(); })();

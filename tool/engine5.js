@@ -1,0 +1,164 @@
+
+/* ================= QUESTION DETECTOR ================= */
+function getPath(o,p){ var a=p.split('.'); for(var i=0;i<a.length;i++){ if(o==null) return undefined; o=o[a[i]]; } return o; }
+function setPath(o,p,v){ var a=p.split('.'); for(var i=0;i<a.length-1;i++){ if(o[a[i]]==null) o[a[i]]={}; o=o[a[i]]; } o[a[a.length-1]]=v; }
+function detect(st,raw){ var acts=[], hints=[], t=String(raw||'').replace(/[–—]/g,'-').replace(/\s+/g,' ');
+  function esc(s){ return s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'); }
+  var C=analyse(st), m;
+  var ment=[]; st.devices.forEach(function(d){ var re=new RegExp('(^|[^A-Za-z0-9])'+esc(d.name)+'(?![A-Za-z0-9])','gi'), x; while((x=re.exec(t))){ ment.push({pos:x.index+x[1].length,d:d}); if(re.lastIndex===x.index) re.lastIndex++; } });
+  ment.sort(function(a,b){return a.pos-b.pos;});
+  function lastBefore(pos,pred){ var best=null; ment.forEach(function(x){ if(x.pos<pos&&pred(x.d)) best=x.d; }); return best; }
+  function nearest(pos,pred,back,fwd){ var best=null, bd=1e9; ment.forEach(function(x){ if(!pred(x.d)) return; var dd=pos-x.pos; if(dd>=0&&dd<=back&&dd<bd){ bd=dd; best=x.d; } else if(dd<0&&-dd<=fwd&&-dd+back<bd){ bd=-dd+back; best=x.d; } }); return best; }
+  var anch=[], re1=/(?:security|defen[cs]es?|protection)\s+(?:on|at|in)\s+(?:the\s+)?(?:(?:access\s+|edge\s+|distribution\s+)?(?:switch|router|firewall)\s+)?([A-Za-z][\w-]*)/gi;
+  while((m=re1.exec(t))){ var d1=devByName(st,m[1]); if(d1) anch.push({pos:m.index,d:d1}); }
+  var re2=/configure\s+([A-Za-z][\w-]*)\s+to\s+(?:defend|prevent|protect|stop|mitigate)/gi; while((m=re2.exec(t))){ var d2=devByName(st,m[1]); if(d2) anch.push({pos:m.index,d:d2}); }
+  anch.sort(function(a,b){return a.pos-b.pos;});
+  function anchor(pos,pred){ var a=null; anch.forEach(function(x){ if(x.pos<pos) a=x.d; }); return (a&&pred(a))?a:null; }
+  function tick(obj,path,val,label){ var old=getPath(obj,path); if(old===val){ acts.push({label:label+' (already set)',undo:null}); return; } setPath(obj,path,val); acts.push({label:label,undo:function(){ setPath(obj,path,old); }}); }
+  function only(list){ return list.length===1?list[0]:null; }
+
+  var rk=t.match(/rack\s*(?:no\.?|number)?\s*([1-9])\s*([a-f])\b/i);
+  if(rk){ var or=JSON.parse(JSON.stringify(st.rack)); st.rack.mode='formula'; st.rack.row=+rk[1]; st.rack.col=rk[2].toUpperCase(); acts.push({label:'Rack '+rk[1]+rk[2].toUpperCase()+' → Appendix A set',undo:function(){ st.rack=or; }}); }
+  else if(/appendix\s+a/i.test(t)) hints.push('Appendix A with no rack named: rack '+st.rack.row+st.rack.col+' is used. Change it in step 3 if needed.');
+
+  // port ranges "any port G1/0/2-11 ... VLAN 10"
+  var rr=/ports?\s+((?:GigabitEthernet|FastEthernet|Ethernet|Gig|Gi|G|Fa|F|Eth|E)\s?\d+(?:\/\d+)+\s*-\s*(?:[A-Za-z]*\d+\/)*\d+)([^.;]{0,90}?)vlan\s*(\d+)/gi;
+  while((m=rr.exec(t))){ var sw=lastBefore(m.index,isSwitch)||only(st.devices.filter(function(d){return d.type==='l2sw';})); var pr=parseRange(m[1].replace(/\s+/g,''));
+    if(!sw||!pr){ hints.push('Port range '+m[1]+' = VLAN '+m[3]+': add it on the switch by hand.'); continue; }
+    (function(sw,pr,vlan,txt){ var has=(sw.cfg.ranges||[]).some(function(r){ var p2=parseRange(r.ports); return p2&&String(r.vlan)===vlan&&p2.ports.join()===pr.ports.join(); });
+      if(has){ acts.push({label:sw.name+': ports '+shortPort(partsText(pr.parts))+' = VLAN '+vlan+' (already set)',undo:null}); return; }
+      var r=rangeDef(); r.ports=shortPort(partsText(pr.parts)).replace(/\s/g,''); r.vlan=vlan; sw.cfg.ranges.push(r); acts.push({label:sw.name+': ports '+r.ports+' = VLAN '+vlan,undo:function(){ sw.cfg.ranges=sw.cfg.ranges.filter(function(x){return x!==r;}); }}); })(sw,pr,m[3],m[1]);
+    if(rr.lastIndex>m.index+m[1].length+6) rr.lastIndex=m.index+m[1].length+6; }
+
+  // roles
+  var rd=/([A-Za-z][\w-]*)\s+is\s+to\s+function\s+as\s+(?:an?\s+|the\s+)?dhcp\s+server|dhcp\s+server\s+(?:running\s+|hosted\s+)?(?:at|on)\s+(?:the\s+)?(?:router\s+|server\s+)?([A-Za-z][\w-]*)/gi, seenD={};
+  while((m=rd.exec(t))){ var dd=devByName(st,m[1]||m[2]); if(!dd||seenD[dd.id]) continue; seenD[dd.id]=1; if(dd.type==='router'||dd.type==='l3sw') tick(dd.cfg,'dhcpServer',true,dd.name+' = DHCP server'); else if(isHost(dd)) tick(dd.cfg,'roles.dhcp',true,dd.name+' = DHCP server'); }
+  var rw=/web\s+server\s+(?:hosted\s+|running\s+)?(?:at|on)\s+(?:the\s+)?([A-Za-z][\w-]*)/gi, seenW={};
+  while((m=rw.exec(t))){ var dw=devByName(st,m[1]); if(dw&&isHost(dw)&&!seenW[dw.id]){ seenW[dw.id]=1; tick(dw.cfg,'roles.web',true,dw.name+' = web server (reachable from outside)'); } }
+
+  // attacks
+  var work=t.toLowerCase(), found=[];
+  function scan(re,kind){ var x; re.lastIndex=0; while((x=re.exec(work))){ found.push({pos:x.index,end:x.index+x[0].length,kind:kind}); work=work.slice(0,x.index)+new Array(x[0].length+1).join('#')+work.slice(x.index+x[0].length); } }
+  scan(/ip\s+(?:add\w*\s+)?and\s+mac\s+(?:add\w*\s+)?spoof\w*|mac\s+(?:add\w*\s+)?and\s+ip\s+(?:add\w*\s+)?spoof\w*|mac\s+(?:add\w*\s+)?spoof\w*/g,'ipsgm');
+  scan(/ip\s+(?:add\w*\s+)?spoof\w*[^.#]{0,60}?to\s+the\s+internet/g,'spoofout');
+  scan(/ip\s+(?:add\w*\s+)?spoof\w*/g,'ipsg');
+  scan(/dhcp\s+starvation/g,'starv'); scan(/rogue\s+dhcp|dhcp\s+(?:server\s+)?spoof\w*/g,'rogue'); scan(/arp\s+(?:poison\w*|spoof\w*)/g,'dai');
+  scan(/mac\s+(?:add\w*\s+)?(?:table\s+)?flood\w*|cam\s+(?:table\s+)?overflow/g,'mac'); scan(/switch\s+spoof\w*|\bdtp\b|vlan\s+hopping/g,'dtp'); scan(/double[\s-]*tagg?\w*/g,'dtag');
+  scan(/\bstp\b[^.#]{0,20}attack|bpdu|root\s+bridge\s+attack|spanning[\s-]tree[^.#]{0,20}attack/g,'bpdu');
+  scan(/slowloris|slow\s+http/g,'slow'); scan(/syn\s+flood\w*/g,'syn'); scan(/ping\s+sweep\w*(?:\s+and\s+port\s+scan\w*)?|port\s+scan\w*/g,'scan'); scan(/smurf|directed[\s-]broadcast|amplification/g,'smurf');
+  found.sort(function(a,b){return a.pos-b.pos;});
+  var L2N={ipsgm:'IP + MAC spoofing',ipsg:'IP spoofing',starv:'DHCP starvation',rogue:'Rogue DHCP',dai:'ARP poisoning (DAI)',mac:'MAC flooding',dtp:'Switch spoofing (DTP)',bpdu:'STP / BPDU guard'};
+  var fws=st.devices.filter(function(d){return d.type==='fw';}), rts=st.devices.filter(function(d){return d.type==='router';});
+  found.forEach(function(f,i){ var nextPos=(found[i+1]?found[i+1].pos:t.length), tail=t.slice(f.end,Math.min(nextPos,f.end+80)), vm=tail.match(/(?:on|in|for)\s+vlan\s*(\d+)/i), vlan=vm?vm[1]:null;
+    if(L2N[f.kind]){ var sw=anchor(f.pos,isSwitch), cand=st.devices.filter(function(d){ return isSwitch(d)&&(d.cfg.ranges||[]).some(function(r){return !vlan||String(r.vlan)===vlan;}); });
+      if(!sw) sw=only(cand); if(!sw){ hints.push(L2N[f.kind]+(vlan?' on VLAN '+vlan:'')+': tick it on the right switch range by hand.'); return; }
+      var rs=(sw.cfg.ranges||[]).filter(function(r){return !vlan||String(r.vlan)===vlan;}); if(!rs.length){ hints.push(sw.name+' has no port range'+(vlan?' in VLAN '+vlan:'')+' yet: add the range, then press Detect again ('+L2N[f.kind]+').'); return; }
+      rs.forEach(function(r){ tick(r.d,f.kind,true,sw.name+' / VLAN '+r.vlan+' → '+L2N[f.kind]); }); return; }
+    if(f.kind==='dtag'){ var s2=anchor(f.pos,isSwitch)||only(st.devices.filter(function(d){return d.type==='l2sw'&&(d.cfg.ranges||[]).length;})); if(s2) tick(s2.cfg,'dtag',true,s2.name+' → Double tagging (native VLAN 999 on all trunks)'); else hints.push('Double tagging: tick it on a switch by hand.'); return; }
+    if(f.kind==='slow'||f.kind==='syn'){ var F=anchor(f.pos,function(d){return d.type==='fw';})||only(fws); if(F) tick(F.cfg,f.kind,true,F.name+' → '+(f.kind==='slow'?'Slowloris':'TCP SYN flood')+' defence'); else hints.push((f.kind==='slow'?'Slowloris':'SYN flood')+': add a firewall, then tick it.'); return; }
+    if(f.kind==='scan'){ var ar=anchor(f.pos,function(d){return d.type==='router';}), F2=anchor(f.pos,function(d){return d.type==='fw';})||(!ar?only(fws):null);
+      if(ar) tick(ar.cfg,'edgeIn',true,ar.name+' → Ping sweep / port scan (EDGE-IN)'); else if(F2) tick(F2.cfg,'scan',true,F2.name+' → Ping sweep / port scan defence'); else { var e0=C.edges.filter(function(d){return d.type==='router';})[0]||only(rts); if(e0) tick(e0.cfg,'edgeIn',true,e0.name+' → Ping sweep / port scan (EDGE-IN)'); else hints.push('Ping sweep / port scan: tick it on the firewall or edge router.'); } return; }
+    if(f.kind==='spoofout'){ var R=anchor(f.pos,function(d){return d.type==='router';})||C.edges.filter(function(d){return d.type==='router';})[0]||only(rts); if(R) tick(R.cfg,'antiSpoof',true,R.name+' → IP spoofing out to the Internet (ANTI-SPOOF)'); else hints.push('IP spoofing out to the Internet: tick ANTI-SPOOF on the edge router.'); return; }
+    if(f.kind==='smurf'){ var R2=anchor(f.pos,function(d){return d.type==='router';})||only(rts); if(R2) tick(R2.cfg,'smurf',true,R2.name+' → Smurf defence (no ip directed-broadcast)'); else hints.push('Smurf: tick it on the router by hand.'); return; } });
+
+  // AAA / SSH
+  var ra=/tacacs\+?|radius/gi, aaaDev={};
+  while((m=ra.exec(t))){ var dA=nearest(m.index,isCfg,200,90)||only(st.devices.filter(isCfg)); if(!dA){ hints.push(m[0]+' mentioned: tick AAA on the device by hand.'); continue; }
+    var a=(aaaDev[dA.id]=aaaDev[dA.id]||{d:dA,tac:false,rad:false,pos:m.index}); if(/tacacs/i.test(m[0])) a.tac=true; else a.rad=true; }
+  Object.keys(aaaDev).forEach(function(id){ var a=aaaDev[id], win=t.slice(Math.max(0,a.pos-140),a.pos+160).toLowerCase(), con=/console/.test(win), vty=/\bssh\b|\bvty\b|telnet|remote/.test(win), scope=(con&&!vty)?'con':(vty&&!con)?'vty':'all', srv=(a.tac&&a.rad)?'both':a.rad?'rad':'tac', o=JSON.parse(JSON.stringify(a.d.cfg.t3.aaa));
+    a.d.cfg.t3.aaa.on=true; a.d.cfg.t3.aaa.srv=srv; a.d.cfg.t3.aaa.scope=scope;
+    acts.push({label:a.d.name+' → '+(srv==='both'?'TACACS+ then RADIUS':srv==='rad'?'RADIUS':'TACACS+')+', '+(scope==='con'?'console only':scope==='vty'?'vty (SSH) only':'console + vty'),undo:function(){ a.d.cfg.t3.aaa=o; }}); });
+  var rs2=/\bssh\b|secure\s+remote\s+(?:access|management)/gi, sshSeen={};
+  while((m=rs2.exec(t))){ var dS=nearest(m.index,isCfg,160,90); if(dS&&!sshSeen[dS.id]){ sshSeen[dS.id]=1; tick(dS.cfg,'t3.ssh.on',true,dS.name+' → SSH'); } }
+  if(/redundan|is down|cable[^.]{0,30}(?:pull|remov|unplug|disconnect)/i.test(t)) hints.push('Redundancy: the tool ticks it by itself when two L3 switches share the VLANs or the switches form a loop.');
+  if(/surf the internet|access the internet|reach the internet/i.test(t)) hints.push('Internet access: NAT and routes are written automatically once an ISP is cabled to the edge device.');
+  if(/syslog|\bntp\b|netflow|parser view|privilege level|out-of-band|\bvrf\b/i.test(t)) hints.push('Syslog / NTP / NetFlow / views / privilege / VRF mentioned: tick them under Topic 3 on the device.');
+  var ips=[], ri=/\b(\d{1,3}(?:\.\d{1,3}){3})\s*\/\s*(\d{1,2})\b/g; while((m=ri.exec(t))){ var c=mk(m[1],+m[2]); if(c) ips.push(c); }
+  return {acts:acts,hints:hints,ips:ips}; }
+
+/* ================= PASTE THE PAPER'S TABLE ================= */
+function applyTable(st,text){ var rep=[], prev=null, C=analyse(st);
+  /* Packet Tracer canvas, paper printed with rack port names: map them */
+  function ptMap(d,p){ if(st.platform!=='pt'||!p||!d) return p; var list=portsFor(st,d.type)||[]; if(list.indexOf(p)>=0) return p; var m;
+    if(isSwitch(d)&&(m=p.match(/^GigabitEthernet1\/0\/(\d+)$/))) return 'FastEthernet0/'+m[1];
+    if(d.type==='fw'&&(m=p.match(/^Ethernet1\/(\d+)$/))) return 'GigabitEthernet1/'+m[1];
+    if(d.type==='router'){ if(p==='GigabitEthernet0/0/0') return 'GigabitEthernet0/0'; if(p==='GigabitEthernet0/0/1'||p==='GigabitEthernet0/1/1') return 'GigabitEthernet0/1'; if(p==='GigabitEthernet0/0/2') return 'GigabitEthernet0/2'; }
+    return p; }
+  String(text||'').split(/\r?\n/).forEach(function(line){ var raw=line.trim(); if(!raw) return; if(/device/i.test(raw)&&/interface/i.test(raw)) return; if(/^[-|=+\s]+$/.test(raw)) return;
+    var s=raw.replace(/[–—]/g,'-').replace(/[()]/g,' ').replace(/\b(first|last)\s+usable(?:\s+(?:ip\s+)?address(?:es)?)?/ig,function(_,w){return ' '+w.toUpperCase()+'USABLE ';}).replace(/\buse\s+(?:an?\s+)?appropriate\s+ip(?:\s+address(?:es)?)?/ig,' SUITABLE ').replace(/\bappropriate(?:\s+ip(?:\s+address(?:es)?)?)?/ig,' SUITABLE ').replace(/refer(?:\s+to)?\s+appendix\s+a/ig,' APPX ').replace(/appendix\s+a/ig,' APPX ').replace(/suitable\s+ip(?:\s+address)?/ig,' SUITABLE ').replace(/\bsuitable\b/ig,' SUITABLE ').replace(/[|,;\t]+/g,' ').replace(/(\d)\s+\/\s*(\d)/g,'$1 /$2');
+    var tok=s.split(/\s+/).filter(Boolean), dev=null, i=0, d=devByName(st,tok[0])||devByName(st,tok[0].replace(/\/$/,''));
+    if(d){ dev=d; i=1; prev=d; } else if(tok.length>1&&devByName(st,tok[0]+' '+tok[1])){ dev=devByName(st,tok[0]+' '+tok[1]); i=2; prev=dev; } else dev=prev;
+    if(!dev){ rep.push({line:raw,ok:false,msg:'no device with that name on the canvas'}); return; }
+    var port=null, rng=null, pfx=null, quads=[], mode=null, seenVal=false, pick=null;
+    for(;i<tok.length;i++){ var x=tok[i], m;
+      if(x==='-'){ if(seenVal) quads.push(null); continue; }
+      if(/^(FIRSTUSABLE|LASTUSABLE|first|last)$/.test(x)||/^(first|last)$/i.test(x)){ pick=/^f/i.test(x)?'first':'last'; seenVal=true; continue; }
+      if(x==='APPX'){ mode='appx'; seenVal=true; continue; } if(x==='SUITABLE'){ mode='suit'; seenVal=true; continue; } if(/^dhcp$/i.test(x)){ mode='dhcp'; seenVal=true; continue; }
+      if((m=x.match(/^\/(\d{1,2})$/))){ pfx=+m[1]; continue; }
+      if(/^\d{1,2}$/.test(x)&&+x>=8&&+x<=32&&pfx===null&&seenVal){ pfx=+x; continue; }
+      if((m=x.match(/^(\d+\.\d+\.\d+\.\d+)(?:\/(\d{1,2}))?$/))){ if(m[2]==null&&pfx===null&&/^255\./.test(x)&&parsePrefix(x)!==null&&seenVal){ pfx=parsePrefix(x); continue; } if(ip2n(m[1])===null) continue; quads.push(m[1]); if(m[2]!=null&&pfx===null) pfx=+m[2]; seenVal=true; continue; }
+      if(/^nic$/i.test(x)) continue;
+      if(/^[A-Za-z]/.test(x)&&/\d/.test(x)){ var pr=parseRange(x); if(pr&&!pr.bad){ if(pr.ports.length>1) rng=pr; else port=pr.ports[0]; continue; } } }
+    if(port) port=ptMap(dev,port); if(rng){ rng={ports:rng.ports.map(function(p){return ptMap(dev,p);})}; }
+    if(pick){ var un=(quads[0]&&pfx!==null&&pfx<=30)?mk(quads[0],pfx):null; if(!un){ rep.push({line:raw,ok:false,msg:'"'+pick+' usable" needs the network and prefix on the same line, for example 192.168.30.80/29 '+pick+' usable'}); return; } quads[0]=(pick==='first'?un.first:un.last); }
+    var ip=null, gw=null, dns=null; if(mode){ gw=quads[0]||null; dns=quads[1]||null; } else { ip=quads[0]||null; gw=quads[1]||null; dns=quads[2]||null; }
+    if(isHost(dev)||(isSwitch(dev)&&rng)){
+      if(rng||port){ var ports=rng?rng.ports:[port], hit=null, hsw=null; st.devices.forEach(function(swd){ (C.ranges[swd.id]||[]).forEach(function(r){ if(!hit&&ports.some(function(p){return r.set[p];})){ hit=r; hsw=swd; } }); });
+        if(!hit){ rep.push({line:raw,ok:false,msg:'no switch has a port range for '+shortPort(ports[0])+(ports.length>1?'-'+portNum(ports[ports.length-1]):'')+' yet. Right-click the switch, add the range, then press Apply again'}); return; }
+        var v=st.vlans[hit.vlan]=st.vlans[hit.vlan]||{}; if(gw) v.gw=gw; if(pfx!==null) v.prefix=String(pfx); if(dns) v.dns=dns; v.mode=(mode==='dhcp'||!ip)?'dhcp':'static'; delete v.assumed;
+        rep.push({line:raw,ok:true,msg:'VLAN '+hit.vlan+' on '+hsw.name+': '+(v.mode==='dhcp'?'DHCP':'static')+(v.gw?', gateway '+v.gw:'')+(v.prefix?' /'+v.prefix:'')+(v.dns?', DNS '+v.dns:'')}); return; }
+      var key=dev.id+'|NIC'; if(mode==='dhcp'){ dev.cfg.mode='dhcp'; delete st.addr[key]; rep.push({line:raw,ok:true,msg:dev.name+': DHCP client'}); return; }
+      if(ip){ st.addr[key]={ip:ip,p:pfx!==null?String(pfx):''}; rep.push({line:raw,ok:true,msg:dev.name+' = '+ip+(pfx!==null?'/'+pfx:'')}); return; }
+      rep.push({line:raw,ok:false,msg:'no IP address found in this line'}); return; }
+    if(dev.type==='isp'){ rep.push({line:raw,ok:false,msg:'the ISP side comes from Appendix A'}); return; }
+    if(!port){ var mine=Object.keys(C.mem).filter(function(k){return C.mem[k].d===dev;}); if(mine.length===1) port=C.mem[mine[0]].port; else { rep.push({line:raw,ok:false,msg:'no interface name found in this line'}); return; } }
+    var k2=dev.id+'|'+port, cabled=!!C.mem[k2];
+    if(mode==='appx'||mode==='suit'){ delete st.addr[k2]; rep.push({line:raw,ok:true,msg:dev.name+' '+shortPort(port)+': filled in automatically ('+(mode==='appx'?'Appendix A':'suitable IP')+')'+(cabled?'':' — this port is not cabled yet')}); return; }
+    if(ip){ st.addr[k2]={ip:ip,p:pfx!==null?String(pfx):''}; rep.push({line:raw,ok:true,msg:dev.name+' '+shortPort(port)+' = '+ip+(pfx!==null?'/'+pfx:'')+(cabled?'':' — this port is not cabled yet')}); return; }
+    rep.push({line:raw,ok:false,msg:'no IP address found in this line'}); });
+  return rep; }
+
+/* ================= ASSUME SUBNETS FOR BLANK LINKS ================= */
+function assume(st){ var C=analyse(st), n=0, used={}; C.segs.forEach(function(s){ if(s.net) used[s.net.key]=1; });
+  function pick(gen){ for(var i=0;i<250;i++){ var c=gen(i); if(c&&!used[c.key]&&!C.segs.some(function(s){return s.net&&(inNet(c.netn,s.net)||inNet(s.net.netn,c));})){ used[c.key]=1; return c; } } return null; }
+  C.segs.forEach(function(s){ if(s.net||s.kind==='wan') return;
+    if(s.kind==='vlan'){ var v=+s.vlan, c=pick(function(i){ return mk('192.168.'+(((v||1)+i)%255)+'.0',24); }); if(!c) return; var vi=st.vlans[s.vlan]=st.vlans[s.vlan]||{}; vi.gw=n2ip(c.netn+1); vi.prefix='24'; vi.assumed=true; n++; return; }
+    if(!s.members.length) return; var p2p=(s.rm.length===2&&!s.hosts.length), c2=p2p?pick(function(i){ return mk('10.255.'+Math.floor(i/64)+'.'+((i%64)*4),30); }):pick(function(i){ return mk('172.16.'+(i+1)+'.0',29); }); if(!c2) return;
+    var ord={fw:0,router:1,l3sw:2}, first=s.rm.slice().sort(function(a,b){return (ord[a.d.type]-ord[b.d.type])||nameSort(a.d,b.d);})[0]||s.members[0];
+    st.addr[first.key]={ip:n2ip(c2.netn+1),p:String(c2.p),assumed:true}; n++; });
+  return n; }
+
+/* ================= PRESETS ================= */
+function preset(which,pt){ var st=newState(); if(pt) st.platform='pt';
+  var RM={'G0/0/0':'G0/0','G0/0/1':'G0/1','G0/1/1':'G0/1'};
+  function pm(d,port){ if(!pt||!port) return port; if(isSwitch(d)) return port.replace(/^G1\/0\//,'Fa0/'); if(d.type==='fw') return port.replace(/^E1\//,'G1/'); if(d.type==='router') return RM[port]||port; return port; }
+  function dv(type,name,x,y){ return addDevice(st,type,x,y,name); }
+  function cb(a,ap,b,bp){ var A=devByName(st,a), B=devByName(st,b); return addCable(st,A.id,ap?expandPort(pm(A,ap)):hostPort(st,A),B.id,bp?expandPort(pm(B,bp)):hostPort(st,B)); }
+  function rng(sw,ports,vlan,flags){ var r=rangeDef(); r.ports=pm(devByName(st,sw),ports); r.vlan=String(vlan); (flags||[]).forEach(function(f){ r.d[f]=true; }); devByName(st,sw).cfg.ranges.push(r); }
+  function ad(dev,port,ip,p){ var d=devByName(st,dev); st.addr[d.id+'|'+(port?expandPort(pm(d,port)):'NIC')]={ip:ip,p:String(p)}; }
+  var q1=/A1|A3/.test(which), q2=/A2|A3/.test(which);
+  if(q1){ dv('router','R1',110,70); dv('l2sw','SW2',330,70); dv('l3sw','DSW1',190,220); dv('l3sw','DSW2',470,220); dv('l2sw','SW1',330,370); dv('pc','PC-A',330,500);
+    cb('R1','G0/0/1','SW2','G1/0/1'); cb('SW2','G1/0/12','DSW1','G1/0/13'); cb('SW2','G1/0/13','DSW2','G1/0/13'); cb('DSW1','G1/0/12','DSW2','G1/0/12'); cb('DSW1','G1/0/1','SW1','G1/0/1'); cb('DSW2','G1/0/24','SW1','G1/0/24'); cb('PC-A',null,'SW1','G1/0/2');
+    rng('SW1','G1/0/2-11',10,['starv']); rng('SW1','G1/0/13-23',20,['dai']); devByName(st,'R1').cfg.dhcpServer=true;
+    st.vlans['10']={gw:'192.168.10.1',prefix:'24',dns:'8.8.8.8',mode:'dhcp'}; st.vlans['20']={gw:'192.168.20.1',prefix:'24',dns:'8.8.8.8',mode:'dhcp'}; ad('R1','G0/0/1','192.168.30.81',29); }
+  if(q2){ dv('fw','FW1',640,70); dv('router','R2',830,70); dv('isp','ISP',830,230); dv('pc','PC-B',640,230);
+    cb('FW1','E1/1','R2','G0/1/1'); cb('R2','G0/0/0','ISP',null); cb('FW1','E1/3','PC-B',null);
+    devByName(st,'PC-B').cfg.roles.web=true; ad('FW1','E1/1','192.168.40.101',30); ad('PC-B',null,'192.168.50.202',29); devByName(st,'FW1').cfg.slow=true; devByName(st,'R2').cfg.antiSpoof=true; }
+  if(which==='A3') cb('SW2','G1/0/2','FW1','E1/2');
+  if(which==='B'){ dv('pc','PC-A',110,470); dv('l2sw','SW1',150,340); dv('l2sw','SW2',390,340); dv('pc','PC-B',430,470); dv('l3sw','DSW1',270,180); dv('fw','FW1',520,180); dv('server','PC-C',520,50); dv('server','Web',520,330); dv('router','R1',730,180); dv('isp','ISP',880,180);
+    cb('DSW1','G1/0/1','FW1','E1/3'); cb('DSW1','G1/0/2','SW1','G1/0/1'); cb('DSW1','G1/0/3','SW2','G1/0/1'); cb('SW1','G1/0/2','SW2','G1/0/2'); cb('SW1','G1/0/3','PC-A',null); cb('SW2','G1/0/5','PC-B',null);
+    cb('FW1','E1/1','R1','G0/0/1'); cb('FW1','E1/2','Web',null); cb('FW1','E1/4','PC-C',null); cb('R1','G0/0/0','ISP',null);
+    rng('SW1','G1/0/3',10,['dai']); rng('SW2','G1/0/5',20,['ipsgm']);
+    var pc=devByName(st,'PC-C'); pc.cfg.roles.dhcp=true; pc.cfg.roles.tacacs=true; devByName(st,'Web').cfg.roles.web=true;
+    st.vlans['10']={gw:'10.1.1.1',prefix:'24',dns:'',mode:'dhcp',assumed:true}; st.vlans['20']={gw:'10.1.2.1',prefix:'24',dns:'',mode:'dhcp',assumed:true};
+    ad('FW1','E1/1','192.168.40.101',30); ad('FW1','E1/2','192.168.50.201',29); ad('Web',null,'192.168.50.202',29); ad('FW1','E1/3','172.16.5.1',30); ad('FW1','E1/4','172.16.5.17',29); ad('PC-C',null,'172.16.5.18',29);
+    Object.keys(st.addr).forEach(function(k){ st.addr[k].assumed=true; });
+    var a=devByName(st,'R1').cfg.t3.aaa; a.on=true; a.srv='tac'; a.scope='con'; }
+  return st; }
+
+E.ip2n=ip2n; E.n2ip=n2ip; E.mk=mk; E.parseCidr=parseCidr; E.parsePrefix=parsePrefix; E.expandPort=expandPort; E.shortPort=shortPort; E.parseRange=parseRange; E.partsText=partsText; E.appx=appx;
+E.MODELS=MODELS; E.portsFor=portsFor; E.newState=newState; E.normalise=normalise; E.addDevice=addDevice; E.addCable=addCable; E.removeDevice=removeDevice; E.devByName=devByName; E.hostPort=hostPort; E.usedPorts=usedPorts; E.nextName=nextName;
+E.rangeDef=rangeDef; E.cfgDef=cfgDef; E.SECRETS=SECRETS; E.isSwitch=isSwitch; E.isHost=isHost; E.isCfg=isCfg; E.serverish=serverish; E.getPath=getPath; E.setPath=setPath;
+E.usableWord=usableWord; E.analyse=analyse; E.run=run; E.snapshot=snapshot; E.detect=detect; E.applyTable=applyTable; E.assume=assume; E.preset=preset; E.diffCfg=diffCfg; E.aclRule=aclRule;
+if(typeof module!=='undefined'&&module.exports) module.exports=E; else root.ENG=E;
+})(typeof window!=='undefined'?window:this);

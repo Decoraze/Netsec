@@ -263,7 +263,7 @@ kbd{font:11px var(--mono);border:1px solid #b9c2cf;border-bottom-width:2px;borde
       </div>
       <div id="rackF" class="bar" style="margin:4px 0">
         <label>Rack row <select id="rRow"></select></label>
-        <label>column <select id="rCol"></select></label>
+        <label>column <select id="rCol"></select></label> <label>ISP <select id="rIsp"><option value="1">ISP1 (ID port 1)</option><option value="2">ISP2 (ID port 2)</option></select></label>
       </div>
       <div id="rackR" class="g2" hidden>
         <label class="tx"><span>Edge ISP-facing IP/prefix</span><input type="text" id="rwEdge" placeholder="172.17.9.17/30"></label>
@@ -370,7 +370,8 @@ function appx(rack){ rack=rack||{};
     if(pub){ if(!o.pool1) o.pool1=n2ip(pub.netn+1); if(!o.pool2) o.pool2=n2ip(pub.bcn-2); if(!o.stat) o.stat=n2ip(pub.bcn-1); }
     return o; }
   var c='ABCDEF'.indexOf(String(rack.col||'D').toUpperCase())+1, row=+rack.row||1, n=row*10+c, f=n-4*row-6, b=4*f, t=8*f, q=Math.floor(t/256), m=((t%256)+256)%256, pre='203.149.'+(210+q)+'.';
-  return {raw:false, n:n, f:f, ok:(f>=0&&b+3<=255&&c>0), edge:'172.17.9.'+(b+1), edgeP:30, edgeMask:'255.255.255.252', isp:'172.17.9.'+(b+2), pub:mk(pre+m,29), pool1:pre+(m+1), pool2:pre+(m+5), stat:pre+(m+6), label:'rack '+row+String(rack.col||'D').toUpperCase()}; }
+  var i2=String(rack.isp||'1')==='2'; if(i2) pre='129.126.'+(142+q)+'.'; var lk=i2?'172.17.10.':'172.17.9.';
+  return {raw:false, n:n, f:f, isp2:i2, ok:(f>=0&&b+3<=255&&c>0), edge:lk+(b+1), edgeP:30, edgeMask:'255.255.255.252', isp:lk+(b+2), pub:mk(pre+m,29), pool1:pre+(m+1), pool2:pre+(m+5), stat:pre+(m+6), label:'rack '+row+String(rack.col||'D').toUpperCase()+(i2?', ISP2':'')}; }
 
 /* ---------------- state ---------------- */
 var SECRETS={user:'admin',pass:'Cisco123',enable:'Cisco123',tacKey:'tackey',radKey:'radkey',domain:'netsec.lab',ntpKey:'NTPKEY'};
@@ -387,13 +388,13 @@ function t3def(){ return {
 function rangeDef(){ return {ports:'',vlan:'',d:{mac:false,dtp:false,bpdu:false,starv:false,rogue:false,dai:false,ipsg:false,ipsgm:false}}; }
 function cfgDef(type){
   if(type==='l2sw'||type==='l3sw') return {ranges:[],psMax:'',psViol:'shutdown',psSticky:false,starvRate:'10',daiRate:'',snoopMac:false,errSec:'',dtag:false,nativeVlan:'',rootGuard:false,stpRoot:false,unusedShut:false,unusedVlan:'',staticHosts:[],mgmtVlan:'',mgmtIp:'',dhcpServer:false,spanSrc:'',spanDst:'',acls:[],extra:'',t3:t3def()};
-  if(type==='router') return {dhcpServer:false,smurf:false,antiSpoof:false,edgeIn:false,bogonIn:false,patIf:false,acls:[],extra:'',t3:t3def()};
+  if(type==='router') return {noNat:false,dhcpServer:false,smurf:false,antiSpoof:false,edgeIn:false,bogonIn:false,patIf:false,acls:[],extra:'',t3:t3def()};
   if(type==='fw') return {zones:{},https:false,icmp:'auto',slow:false,syn:false,idle:false,intercept:false,scan:false,shun:false,sameSec:false,synMax:'50',synPer:'5',connMax:'100',connPer:'5',idleT:'0:05:00',acls:[],extra:'',t3:t3def()};
   if(type==='pc'||type==='server'||type==='attacker') return {roles:{dhcp:false,tacacs:false,radius:false,web:false,dns:false,syslog:false,ntp:false,netflow:false,jump:false},webPublic:true,mode:'auto'};
   return {}; }
 function fill(o,d){ if(o==null||typeof o!=='object') return JSON.parse(JSON.stringify(d)); Object.keys(d).forEach(function(k){ var dv=d[k];
     if(dv!==null&&typeof dv==='object'&&!Array.isArray(dv)) o[k]=fill(o[k],dv); else if(o[k]===undefined) o[k]=Array.isArray(dv)?[]:dv; }); return o; }
-function newState(){ return {v:3,platform:'real',rack:{mode:'formula',row:1,col:'D',raw:{edge:'',isp:'',pub:'',pool1:'',pool2:'',stat:''}},secrets:JSON.parse(JSON.stringify(SECRETS)),
+function newState(){ return {v:3,platform:'real',rack:{mode:'formula',row:1,col:'D',isp:'1',raw:{edge:'',isp:'',pub:'',pool1:'',pool2:'',stat:''}},secrets:JSON.parse(JSON.stringify(SECRETS)),
   opts:{redundancy:'auto',track:false,seg:'auto',save:false},devices:[],cables:[],vlans:{},addr:{},question:'',table:'',baseline:null,copied:{},nextId:1}; }
 function normalise(st){ var d=newState(); st=fill(st,d); st.devices.forEach(function(x){ x.cfg=fill(x.cfg,cfgDef(x.type)); if(x.cfg.ranges) x.cfg.ranges.forEach(function(r){ fill(r,rangeDef()); }); }); st.cables.forEach(function(c){ if(!c.mode) c.mode='auto'; if(c.vlan==null) c.vlan=''; }); return st; }
 var PREFIX={router:'R',l2sw:'SW',l3sw:'DSW',fw:'FW',pc:'PC-',server:'Server',isp:'ISP',attacker:'Attacker'};
@@ -997,7 +998,7 @@ function generate(C){
     if(t3) t3.pre.forEach(function(l){A(K,l);});
     mem.forEach(function(m){ var x=ipS(m.key), wan=m.seg.kind==='wan'; A(K,'interface '+m.port);
       t3merge(K,t3,m.port,[],x?' ip address '+x.ip+' '+x.mask:null).forEach(function(l){A(K,l);});
-      if(isEdge&&!vrfPort(d,m.port)) A(K,wan?' ip nat outside':' ip nat inside');
+      if(isEdge&&!cfg.noNat&&!vrfPort(d,m.port)) A(K,wan?' ip nat outside':' ip nat inside');
       if(vrfPort(d,m.port)){}
       else if(wan){ if(cfg.edgeIn&&isEdge){ A(K,' ip access-group EDGE-IN in'); A(K,' no ip unreachables'); } else if(cfg.bogonIn) A(K,' ip access-group EDGE-ANTISPOOF in'); }
       else { var mya=asl.filter(function(a){return a.m===m;})[0]; if(mya) A(K,' ip access-group '+mya.name+' in'); if(atkPorts.indexOf(m)>=0){ A(K,' ip access-group EDGE-IN in'); A(K,' no ip unreachables'); } if(cfg.smurf) A(K,' no ip directed-broadcast'); }
@@ -1006,7 +1007,9 @@ function generate(C){
       A(K,' no shutdown'); A(K,' exit'); });
     t3rest(K,t3);
     dhcpPools(K,d);
-    if(isEdge){ var wm=mem.filter(function(m){return m.seg.kind==='wan';})[0];
+    if(isEdge&&!cfg.noNat&&pubNet){ var inPub=[]; st.devices.forEach(function(x){ Object.keys(C.mem).forEach(function(k){ var mm=C.mem[k]; if(mm.d!==x) return; var ip=C.ip[k]&&C.ip[k].ip, n=ip?ip2n(ip):null; if(n!==null&&n>=pubNet.netn&&n<=pubNet.bcn&&mm.seg.kind!=='wan') inPub.push(x.name+' '+ip); }); }); if(inPub.length) C.warn(d.name+': inside addresses are in the public block ('+inPub.slice(0,3).join(', ')+'). If the paper says "without the use of NAT", right-click '+d.name+' and tick "No NAT".',d.name); }
+    if(isEdge&&cfg.noNat) C.note(K.name,'no ip nat lines','"No NAT" is ticked: inside hosts use public addresses, routed by '+K.name+' (the ISP routes the public block to it)');
+    if(isEdge&&!cfg.noNat){ var wm=mem.filter(function(m){return m.seg.kind==='wan';})[0];
       var ins=insideFor(d); if(ins.length){ A(K,'ip access-list standard NAT-INSIDE'); ins.forEach(function(s){ A(K,' permit '+s.net.net+' '+s.net.wc); }); A(K,' exit');
         if(poolOk){ A(K,'ip nat pool PUBLIC '+A0.pool1+' '+A0.pool2+' netmask '+(pubNet?pubNet.mask:'255.255.255.248')); A(K,'ip nat inside source list NAT-INSIDE pool PUBLIC overload'); }
         else if(wm) A(K,'ip nat inside source list NAT-INSIDE interface '+wm.port+' overload');
@@ -1569,7 +1572,7 @@ function swPanel(d){ var isL3=d.type==='l3sw', s='';
   return h; }
 function rtPanel(d){ var edge=R&&R.C&&R.C.edges.indexOf(d)>=0, b='';
   b+='<p class="h">'+(edge?'Edge router: the ISP link (Appendix A), NAT, the web server\'s static NAT and all routes are written automatically.':'Routes are written automatically from the cabling.')+'</p>';
-  b+=ck('D.cfg.dhcpServer','DHCP server for the PC VLANs')+ck('D.cfg.antiSpoof','Inside users spoofing IPs out to the Internet (ANTI-SPOOF)')+ck('D.cfg.edgeIn','Ping sweep / port scan defence on this router (EDGE-IN)')+ck('D.cfg.bogonIn','Spoofed source addresses arriving from the Internet')+ck('D.cfg.smurf','Smurf attack (no ip directed-broadcast)')+ck('D.cfg.patIf','PAT on the ISP interface address (no public pool)');
+  b+=ck('D.cfg.dhcpServer','DHCP server for the PC VLANs')+ck('D.cfg.antiSpoof','Inside users spoofing IPs out to the Internet (ANTI-SPOOF)')+ck('D.cfg.edgeIn','Ping sweep / port scan defence on this router (EDGE-IN)')+ck('D.cfg.bogonIn','Spoofed source addresses arriving from the Internet')+ck('D.cfg.smurf','Smurf attack (no ip directed-broadcast)')+ck('D.cfg.patIf','PAT on the ISP interface address (no public pool)')+ck('D.cfg.noNat','No NAT ("without the use of NAT": inside hosts use the public block)');
   b+='<p class="h">Ping sweep / port scan: tick it on the device the question names ("configure security on FW1" = the firewall, not here).</p>';
   return det('rt','Router tasks',true,b); }
 function fwPanel(d){ var zl=R&&R.C?R.C.zlist(d):[], z='<table><tr><th>Port</th><th>To</th><th>nameif</th><th>Level</th></tr>';
@@ -1697,11 +1700,11 @@ function bindGrid(){ var g=$('grid');
   g.addEventListener('keydown',function(e){ if(e.key==='Enter'&&e.target.tagName==='INPUT'){ e.preventDefault(); var ins=[].slice.call(g.querySelectorAll('input:not([disabled])')), i=ins.indexOf(e.target); e.target.blur(); if(ins[i+1]) ins[i+1].focus(); } }); }
 
 /* ---------- Appendix A, secrets, helper ---------- */
-function renderRack(){ var r=st.rack, raw=r.mode==='raw'; $('rmF').checked=!raw; $('rmR').checked=raw; $('rackF').hidden=raw; $('rackR').hidden=!raw; if(document.activeElement!==$('rRow')) $('rRow').value=String(r.row); if(document.activeElement!==$('rCol')) $('rCol').value=r.col;
+function renderRack(){ var r=st.rack, raw=r.mode==='raw'; $('rmF').checked=!raw; $('rmR').checked=raw; $('rackF').hidden=raw; $('rackR').hidden=!raw; if(document.activeElement!==$('rRow')) $('rRow').value=String(r.row); if(document.activeElement!==$('rCol')) $('rCol').value=r.col; $('rIsp').value=String(r.isp||'1');
   var A=E.appx(r); $('rackOut').innerHTML=A.ok?('Edge ISP port <b>'+A.edge+'/'+A.edgeP+'</b> · ISP next hop <b>'+A.isp+'</b><br>Public block <b>'+(A.pub?A.pub.key:'–')+'</b> · pool <b>'+(A.pool1||'–')+' – '+(A.pool2||'–')+'</b> · static NAT <b>'+(A.stat||'–')+'</b>'+(A.raw?'':'<br><span class="h">Rack '+r.row+r.col+': n = '+A.n+', f = n − 4×row − 6 = '+A.f+'. Link 172.17.9.(4f)/30. Public 203.149.(210+q).m/29 where 8f = 256q + m.</span>')):'<span style="color:var(--bad)">'+(raw?'Type the edge IP/prefix from the paper\'s Appendix A.':'This rack gives no valid Appendix A row. Check the rack.')+'</span>'; }
 function bindRack(){ var i; for(i=1;i<=9;i++) $('rRow').insertAdjacentHTML('beforeend','<option>'+i+'</option>'); 'ABCDEF'.split('').forEach(function(c){ $('rCol').insertAdjacentHTML('beforeend','<option>'+c+'</option>'); });
-  function up(){ pushUndo(); st.rack.mode=$('rmR').checked?'raw':'formula'; st.rack.row=+$('rRow').value; st.rack.col=$('rCol').value; changed(); }
-  $('rmF').onchange=up; $('rmR').onchange=up; $('rRow').onchange=up; $('rCol').onchange=up;
+  function up(){ pushUndo(); st.rack.mode=$('rmR').checked?'raw':'formula'; st.rack.row=+$('rRow').value; st.rack.col=$('rCol').value; st.rack.isp=$('rIsp').value; changed(); }
+  $('rmF').onchange=up; $('rmR').onchange=up; $('rRow').onchange=up; $('rCol').onchange=up; $('rIsp').onchange=up;
   [['rwEdge','edge'],['rwIsp','isp'],['rwPub','pub'],['rwStat','stat'],['rwP1','pool1'],['rwP2','pool2']].forEach(function(x){ $(x[0]).addEventListener('input',function(){ st.rack.raw[x[1]]=this.value.trim(); soft('rack'); }); $(x[0]).addEventListener('focus',function(){ pushUndo(); }); }); }
 function syncRaw(){ [['rwEdge','edge'],['rwIsp','isp'],['rwPub','pub'],['rwStat','stat'],['rwP1','pool1'],['rwP2','pool2']].forEach(function(x){ $(x[0]).value=st.rack.raw[x[1]]||''; }); }
 var SLBL={user:'Local username',pass:'Local password',enable:'Enable secret',tacKey:'TACACS+ key',radKey:'RADIUS key',domain:'Domain name (SSH)',ntpKey:'NTP key text'};

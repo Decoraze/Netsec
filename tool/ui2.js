@@ -32,7 +32,7 @@ function swPanel(d){ var isL3=d.type==='l3sw', s='';
   return h; }
 function rtPanel(d){ var edge=R&&R.C&&R.C.edges.indexOf(d)>=0, b='';
   b+='<p class="h">'+(edge?'Edge router: the ISP link (Appendix A), NAT, the web server\'s static NAT and all routes are written automatically.':'Routes are written automatically from the cabling.')+'</p>';
-  b+=ck('D.cfg.dhcpServer','DHCP server for the PC VLANs')+ck('D.cfg.antiSpoof','Inside users spoofing IPs out to the Internet (ANTI-SPOOF)')+ck('D.cfg.edgeIn','Ping sweep / port scan defence on this router (EDGE-IN)')+ck('D.cfg.bogonIn','Spoofed source addresses arriving from the Internet')+ck('D.cfg.smurf','Smurf attack (no ip directed-broadcast)')+ck('D.cfg.patIf','PAT on the ISP interface address (no public pool)');
+  b+=ck('D.cfg.dhcpServer','DHCP server for the PC VLANs')+ck('D.cfg.antiSpoof','Inside users spoofing IPs out to the Internet (ANTI-SPOOF)')+ck('D.cfg.edgeIn','Ping sweep / port scan defence on this router (EDGE-IN)')+ck('D.cfg.bogonIn','Spoofed source addresses arriving from the Internet')+ck('D.cfg.smurf','Smurf attack (no ip directed-broadcast)')+ck('D.cfg.patIf','PAT on the ISP interface address (no public pool)')+ck('D.cfg.noNat','No NAT ("without the use of NAT": inside hosts use the public block)');
   b+='<p class="h">Ping sweep / port scan: tick it on the device the question names ("configure security on FW1" = the firewall, not here).</p>';
   return det('rt','Router tasks',true,b); }
 function fwPanel(d){ var zl=R&&R.C?R.C.zlist(d):[], z='<table><tr><th>Port</th><th>To</th><th>nameif</th><th>Level</th></tr>';

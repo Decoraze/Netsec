@@ -68,7 +68,8 @@ function appx(rack){ rack=rack||{};
     if(pub){ if(!o.pool1) o.pool1=n2ip(pub.netn+1); if(!o.pool2) o.pool2=n2ip(pub.bcn-2); if(!o.stat) o.stat=n2ip(pub.bcn-1); }
     return o; }
   var c='ABCDEF'.indexOf(String(rack.col||'D').toUpperCase())+1, row=+rack.row||1, n=row*10+c, f=n-4*row-6, b=4*f, t=8*f, q=Math.floor(t/256), m=((t%256)+256)%256, pre='203.149.'+(210+q)+'.';
-  return {raw:false, n:n, f:f, ok:(f>=0&&b+3<=255&&c>0), edge:'172.17.9.'+(b+1), edgeP:30, edgeMask:'255.255.255.252', isp:'172.17.9.'+(b+2), pub:mk(pre+m,29), pool1:pre+(m+1), pool2:pre+(m+5), stat:pre+(m+6), label:'rack '+row+String(rack.col||'D').toUpperCase()}; }
+  var i2=String(rack.isp||'1')==='2'; if(i2) pre='129.126.'+(142+q)+'.'; var lk=i2?'172.17.10.':'172.17.9.';
+  return {raw:false, n:n, f:f, isp2:i2, ok:(f>=0&&b+3<=255&&c>0), edge:lk+(b+1), edgeP:30, edgeMask:'255.255.255.252', isp:lk+(b+2), pub:mk(pre+m,29), pool1:pre+(m+1), pool2:pre+(m+5), stat:pre+(m+6), label:'rack '+row+String(rack.col||'D').toUpperCase()+(i2?', ISP2':'')}; }
 
 /* ---------------- state ---------------- */
 var SECRETS={user:'admin',pass:'Cisco123',enable:'Cisco123',tacKey:'tackey',radKey:'radkey',domain:'netsec.lab',ntpKey:'NTPKEY'};
@@ -85,13 +86,13 @@ function t3def(){ return {
 function rangeDef(){ return {ports:'',vlan:'',d:{mac:false,dtp:false,bpdu:false,starv:false,rogue:false,dai:false,ipsg:false,ipsgm:false}}; }
 function cfgDef(type){
   if(type==='l2sw'||type==='l3sw') return {ranges:[],psMax:'',psViol:'shutdown',psSticky:false,starvRate:'10',daiRate:'',snoopMac:false,errSec:'',dtag:false,nativeVlan:'',rootGuard:false,stpRoot:false,unusedShut:false,unusedVlan:'',staticHosts:[],mgmtVlan:'',mgmtIp:'',dhcpServer:false,spanSrc:'',spanDst:'',acls:[],extra:'',t3:t3def()};
-  if(type==='router') return {dhcpServer:false,smurf:false,antiSpoof:false,edgeIn:false,bogonIn:false,patIf:false,acls:[],extra:'',t3:t3def()};
+  if(type==='router') return {noNat:false,dhcpServer:false,smurf:false,antiSpoof:false,edgeIn:false,bogonIn:false,patIf:false,acls:[],extra:'',t3:t3def()};
   if(type==='fw') return {zones:{},https:false,icmp:'auto',slow:false,syn:false,idle:false,intercept:false,scan:false,shun:false,sameSec:false,synMax:'50',synPer:'5',connMax:'100',connPer:'5',idleT:'0:05:00',acls:[],extra:'',t3:t3def()};
   if(type==='pc'||type==='server'||type==='attacker') return {roles:{dhcp:false,tacacs:false,radius:false,web:false,dns:false,syslog:false,ntp:false,netflow:false,jump:false},webPublic:true,mode:'auto'};
   return {}; }
 function fill(o,d){ if(o==null||typeof o!=='object') return JSON.parse(JSON.stringify(d)); Object.keys(d).forEach(function(k){ var dv=d[k];
     if(dv!==null&&typeof dv==='object'&&!Array.isArray(dv)) o[k]=fill(o[k],dv); else if(o[k]===undefined) o[k]=Array.isArray(dv)?[]:dv; }); return o; }
-function newState(){ return {v:3,platform:'real',rack:{mode:'formula',row:1,col:'D',raw:{edge:'',isp:'',pub:'',pool1:'',pool2:'',stat:''}},secrets:JSON.parse(JSON.stringify(SECRETS)),
+function newState(){ return {v:3,platform:'real',rack:{mode:'formula',row:1,col:'D',isp:'1',raw:{edge:'',isp:'',pub:'',pool1:'',pool2:'',stat:''}},secrets:JSON.parse(JSON.stringify(SECRETS)),
   opts:{redundancy:'auto',track:false,seg:'auto',save:false},devices:[],cables:[],vlans:{},addr:{},question:'',table:'',baseline:null,copied:{},nextId:1}; }
 function normalise(st){ var d=newState(); st=fill(st,d); st.devices.forEach(function(x){ x.cfg=fill(x.cfg,cfgDef(x.type)); if(x.cfg.ranges) x.cfg.ranges.forEach(function(r){ fill(r,rangeDef()); }); }); st.cables.forEach(function(c){ if(!c.mode) c.mode='auto'; if(c.vlan==null) c.vlan=''; }); return st; }
 var PREFIX={router:'R',l2sw:'SW',l3sw:'DSW',fw:'FW',pc:'PC-',server:'Server',isp:'ISP',attacker:'Attacker'};

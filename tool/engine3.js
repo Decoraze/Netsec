@@ -206,7 +206,7 @@ function generate(C){
     if(t3) t3.pre.forEach(function(l){A(K,l);});
     mem.forEach(function(m){ var x=ipS(m.key), wan=m.seg.kind==='wan'; A(K,'interface '+m.port);
       t3merge(K,t3,m.port,[],x?' ip address '+x.ip+' '+x.mask:null).forEach(function(l){A(K,l);});
-      if(isEdge&&!vrfPort(d,m.port)) A(K,wan?' ip nat outside':' ip nat inside');
+      if(isEdge&&!cfg.noNat&&!vrfPort(d,m.port)) A(K,wan?' ip nat outside':' ip nat inside');
       if(vrfPort(d,m.port)){}
       else if(wan){ if(cfg.edgeIn&&isEdge){ A(K,' ip access-group EDGE-IN in'); A(K,' no ip unreachables'); } else if(cfg.bogonIn) A(K,' ip access-group EDGE-ANTISPOOF in'); }
       else { var mya=asl.filter(function(a){return a.m===m;})[0]; if(mya) A(K,' ip access-group '+mya.name+' in'); if(atkPorts.indexOf(m)>=0){ A(K,' ip access-group EDGE-IN in'); A(K,' no ip unreachables'); } if(cfg.smurf) A(K,' no ip directed-broadcast'); }
@@ -215,7 +215,9 @@ function generate(C){
       A(K,' no shutdown'); A(K,' exit'); });
     t3rest(K,t3);
     dhcpPools(K,d);
-    if(isEdge){ var wm=mem.filter(function(m){return m.seg.kind==='wan';})[0];
+    if(isEdge&&!cfg.noNat&&pubNet){ var inPub=[]; st.devices.forEach(function(x){ Object.keys(C.mem).forEach(function(k){ var mm=C.mem[k]; if(mm.d!==x) return; var ip=C.ip[k]&&C.ip[k].ip, n=ip?ip2n(ip):null; if(n!==null&&n>=pubNet.netn&&n<=pubNet.bcn&&mm.seg.kind!=='wan') inPub.push(x.name+' '+ip); }); }); if(inPub.length) C.warn(d.name+': inside addresses are in the public block ('+inPub.slice(0,3).join(', ')+'). If the paper says "without the use of NAT", right-click '+d.name+' and tick "No NAT".',d.name); }
+    if(isEdge&&cfg.noNat) C.note(K.name,'no ip nat lines','"No NAT" is ticked: inside hosts use public addresses, routed by '+K.name+' (the ISP routes the public block to it)');
+    if(isEdge&&!cfg.noNat){ var wm=mem.filter(function(m){return m.seg.kind==='wan';})[0];
       var ins=insideFor(d); if(ins.length){ A(K,'ip access-list standard NAT-INSIDE'); ins.forEach(function(s){ A(K,' permit '+s.net.net+' '+s.net.wc); }); A(K,' exit');
         if(poolOk){ A(K,'ip nat pool PUBLIC '+A0.pool1+' '+A0.pool2+' netmask '+(pubNet?pubNet.mask:'255.255.255.248')); A(K,'ip nat inside source list NAT-INSIDE pool PUBLIC overload'); }
         else if(wm) A(K,'ip nat inside source list NAT-INSIDE interface '+wm.port+' overload');

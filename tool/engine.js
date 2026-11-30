@@ -686,7 +686,14 @@ function generate(C){
     mem.sort(function(a,b){ return ((a.seg.kind==='wan'?0:1)-(b.seg.kind==='wan'?0:1))||portSort(a.port,b.port); });
     K.role=isEdge?'edge router (ISP link, NAT)':(cfg.dhcpServer?'internal router, DHCP server':'internal router');
     A(K,'enable'); A(K,'configure terminal'); A(K,'hostname '+d.name);
+    if(!C.pt&&mem.some(function(m){return m.port==='GigabitEthernet0/1/1';})) C.warn(d.name+' G0/1/1 is cabled. On the SSNL lab routers G0/1/1 is the lab management port: move this cable to G0/0/1 on the canvas (and on the rack) unless the examiner says otherwise.',d.name);
     var poolOk=!!(A0.pub&&A0.pool1&&A0.pool2)&&!cfg.patIf, pubNet=A0.pub, statUsed={};
+    var inPubN=function(n){ return pubNet&&n!==null&&n>=pubNet.netn&&n<=pubNet.bcn; };
+    /* inside subnets that already use public addresses (e.g. PC-C on a public /30): kept out of NAT and out of the pool */
+    var pubSegs=(isEdge&&pubNet&&!cfg.noNat)?insideSegs.filter(function(s){ return s.net&&inPubN(s.net.netn); }):[];
+    var pool1=A0.pool1, pool2=A0.pool2; if(pubSegs.length&&poolOk){ var a1=ip2n(A0.pool1), a2=ip2n(A0.pool2), bad=function(n){ return pubSegs.some(function(s){ return n>=s.net.netn&&n<=s.net.bcn; }); }, best=null, cur=null;
+      for(var n=a1;n<=a2;n++){ if(bad(n)){ cur=null; continue; } if(!cur) cur=[n,n]; else cur[1]=n; if(!best||cur[1]-cur[0]>best[1]-best[0]) best=cur.slice(); }
+      if(best){ pool1=n2ip(best[0]); pool2=n2ip(best[1]); C.note(d.name,'ip nat pool PUBLIC '+pool1+' '+pool2,'The rest of the public block is used inside ('+pubSegs.map(function(s){return s.net.key;}).join(', ')+'), so the pool stops before it'); } else { poolOk=false; C.warn(d.name+': the whole NAT pool overlaps inside public subnets '+pubSegs.map(function(s){return s.net.key;}).join(', ')+'. Set the pool by hand in the Appendix A box.',d.name); } }
     if(isEdge&&poolOk){ var p1=ip2n(A0.pool1), p2=ip2n(A0.pool2), sn=ip2n(A0.stat); if(sn!==null&&p1!==null&&p2!==null&&sn>=p1&&sn<=p2&&pubWebs.length) C.warn('The web server\'s public address '+A0.stat+' is inside the NAT pool '+A0.pool1+' – '+A0.pool2+'. Keep it outside: end the pool one address earlier, or pick another static address (Appendix A box).',d.name); if(pubNet&&p2!==null&&(p2>=pubNet.bcn||p1<=pubNet.netn)) C.warn('The NAT pool '+A0.pool1+' – '+A0.pool2+' includes the network or broadcast address of '+pubNet.key+'. Usable: '+pubNet.first+' – '+pubNet.last+'.',d.name); }
     var asl=[];
     if(cfg.antiSpoof){ var inM=mem.filter(function(m){ return m.seg.kind!=='wan'&&!vrfPort(d,m.port); });
@@ -719,14 +726,14 @@ function generate(C){
       A(K,' no shutdown'); A(K,' exit'); });
     t3rest(K,t3);
     dhcpPools(K,d);
-    if(isEdge&&!cfg.noNat&&pubNet){ var inPub=[]; st.devices.forEach(function(x){ Object.keys(C.mem).forEach(function(k){ var mm=C.mem[k]; if(mm.d!==x) return; var ip=C.ip[k]&&C.ip[k].ip, n=ip?ip2n(ip):null; if(n!==null&&n>=pubNet.netn&&n<=pubNet.bcn&&mm.seg.kind!=='wan') inPub.push(x.name+' '+ip); }); }); if(inPub.length) C.warn(d.name+': inside addresses are in the public block ('+inPub.slice(0,3).join(', ')+'). If the paper says "without the use of NAT", right-click '+d.name+' and tick "No NAT".',d.name); }
+    if(isEdge&&!cfg.noNat&&pubNet){ var inPub=[]; st.devices.forEach(function(x){ Object.keys(C.mem).forEach(function(k){ var mm=C.mem[k]; if(mm.d!==x) return; var ip=C.ip[k]&&C.ip[k].ip, n=ip?ip2n(ip):null; if(n!==null&&n>=pubNet.netn&&n<=pubNet.bcn&&mm.seg.kind!=='wan') inPub.push(x.name+' '+ip); }); }); if(inPub.length) C.warn(d.name+': inside addresses are in the public block ('+inPub.slice(0,3).join(', ')+'). Those subnets are left out of NAT-INSIDE and the pool, and are routed as they are. Tick "No NAT" only if the paper says "without the use of NAT".',d.name); }
     if(isEdge&&cfg.noNat) C.note(K.name,'no ip nat lines','"No NAT" is ticked: inside hosts use public addresses, routed by '+K.name+' (the ISP routes the public block to it)');
     if(isEdge&&!cfg.noNat){ var wm=mem.filter(function(m){return m.seg.kind==='wan';})[0];
-      var ins=insideFor(d); if(ins.length){ A(K,'ip access-list standard NAT-INSIDE'); ins.forEach(function(s){ A(K,' permit '+s.net.net+' '+s.net.wc); }); A(K,' exit');
-        if(poolOk){ A(K,'ip nat pool PUBLIC '+A0.pool1+' '+A0.pool2+' netmask '+(pubNet?pubNet.mask:'255.255.255.248')); A(K,'ip nat inside source list NAT-INSIDE pool PUBLIC overload'); }
+      var ins=insideFor(d); if(ins.length){ A(K,'ip access-list standard NAT-INSIDE'); ins.filter(function(s){ return pubSegs.indexOf(s)<0; }).forEach(function(s){ A(K,' permit '+s.net.net+' '+s.net.wc); }); A(K,' exit');
+        if(poolOk){ A(K,'ip nat pool PUBLIC '+pool1+' '+pool2+' netmask '+(pubNet?pubNet.mask:'255.255.255.248')); A(K,'ip nat inside source list NAT-INSIDE pool PUBLIC overload'); }
         else if(wm) A(K,'ip nat inside source list NAT-INSIDE interface '+wm.port+' overload');
         C.note(K.name,'NAT-INSIDE + PUBLIC pool (overload)','Inside hosts reach the Internet through '+K.name+'. Every inside subnet is in NAT-INSIDE; the pool is the Appendix A public block'); }
-      pubWebs.forEach(function(w,i){ if(i===0&&A0.stat) A(K,'ip nat inside source static '+w.ip+' '+A0.stat,'Outside users reach the web server '+w.d.name+' at the public address '+A0.stat+' (the address outside the pool)'); else C.warn('Only one public static address is known. Add the static NAT for '+w.d.name+' by hand.',d.name); });
+      pubWebs.filter(function(w){ return !inPubN(ip2n(w.ip)); }).forEach(function(w,i){ if(i===0&&A0.stat) A(K,'ip nat inside source static '+w.ip+' '+A0.stat,'Outside users reach the web server '+w.d.name+' at the public address '+A0.stat+' (the address outside the pool)'); else C.warn('Only one public static address is known. Add the static NAT for '+w.d.name+' by hand.',d.name); });
       K.ver.push('show ip nat translations'); }
     routes(K,d);
     if(t3){ t3.post.forEach(function(l){A(K,l);}); K.part2=t3.part2; K.ver=K.ver.concat(t3.ver); }
@@ -902,13 +909,14 @@ function demo(C,configs){ var st=C.st, s1=[], s2=[], proofs=[], hints=[];
   if(t2.length) tests.push({title:'2. Every link, device to device',rows:t2});
   // 3. Internet
   var t3=[], ispIp=C.A.isp; C.segs.forEach(function(s){ if(s.kind==='wan'){ var im=s.members.filter(function(m){return m.kind==='isp';})[0]; if(im&&C.ip[im.key]) ispIp=C.ip[im.key].ip; } });
-  if(C.hasIsp&&edge){ t3.push({dev:edge.name,cmd:'ping '+ispIp,expect:'!!!!!  If it fails: the ISP cable goes in the first left-most ID port on the rack panel (ISP1, Lab 1.6 Appendix A).'});
+  if(C.hasIsp&&edge){ t3.push({dev:edge.name,cmd:'ping '+ispIp,expect:'!!!!!  If it fails: the ISP cable goes in the '+(C.A.isp2?'second ID port on the rack panel (ISP2, Lab 1.6 Appendix A)':'first left-most ID port on the rack panel (ISP1, Lab 1.6 Appendix A)')+'.'});
+    var noNat=!!(edge.cfg&&edge.cfg.noNat);
     var inM=null; Object.keys(C.mem).forEach(function(k){ var m=C.mem[k]; if(!inM&&m.d===edge&&m.seg.kind!=='wan'&&m.kind!=='mgmt'&&C.ip[k]&&C.ip[k].ip) inM=m; });
-    if(edge.type==='router'){ if(inM) t3.push({dev:edge.name,cmd:'ping 8.8.8.8 source '+inM.port,expect:'!!!!!  A plain "ping 8.8.8.8" typed on '+edge.name+' fails and that is normal: it leaves with the ISP-link address, which NAT does not translate.'}); }
+    if(edge.type==='router'){ if(inM) t3.push({dev:edge.name,cmd:'ping 8.8.8.8 source '+inM.port,expect:noNat?'!!!!!  (no NAT: this works only if the ISP routes the public block back to '+edge.name+')':'!!!!!  A plain "ping 8.8.8.8" typed on '+edge.name+' fails and that is normal: it leaves with the ISP-link address, which NAT does not translate.'}); }
     var hasDef={}; configs.forEach(function(K){ hasDef[K.d.id]=K.L.some(function(l){ return /^(ip route|route \S+) 0\.0\.0\.0 0\.0\.0\.0 /.test(l.s); }); });
     st.devices.forEach(function(d){ if(d===edge||!isL3(d)||!reach(d,edge)||!hasDef[d.id]) return; t3.push({dev:d.name,cmd:'ping 8.8.8.8',expect:'!!!!!'}); });
-    if(edge.type==='router') t3.push({dev:edge.name,cmd:'show ip nat translations',expect:'inside addresses shown as '+(C.A.pool1?C.A.pool1+' to '+C.A.pool2:'a public address')+((C.A.stat&&C.roleIp('web').length)?'; the web server always as '+C.A.stat:'')}); }
-  if(t3.length) tests.push({title:'3. Internet through NAT',rows:t3});
+    if(edge.type==='router'&&!noNat) t3.push({dev:edge.name,cmd:'show ip nat translations',expect:'inside addresses shown as '+(C.A.pool1?C.A.pool1+' to '+C.A.pool2:'a public address')+((C.A.stat&&C.roleIp('web').length)?'; the web server always as '+C.A.stat:'')}); }
+  if(t3.length) tests.push({title:(edge&&edge.cfg&&edge.cfg.noNat)?'3. Internet (routed, no NAT)':'3. Internet through NAT',rows:t3});
   // 4. PCs
   var t4=[]; vsegs.forEach(function(s){ var r=s.ranges[0], sw=C.D[r.dev], far=(C.hasIsp&&edge&&reach(sw,edge)); t4.push({dev:'PC on '+sw.name+' '+shortPort(r.x.pr.ports[0])+' (VLAN '+s.vlan+')',cmd:(s.dhcp?'ipconfig /release · ipconfig /renew · ':'')+'ping '+s.gw+(far?' · ping 8.8.8.8':''),expect:(s.dhcp?'an address in '+s.net.key+', gateway '+s.gw+'. ':'')+'Replies.'}); });
   hosts.forEach(function(h){ if(h.dhcp||!h.check.length) return; var hd=st.devices.filter(function(d){return d.name===h.name;})[0], far=(C.hasIsp&&edge&&hd&&reach(hd,edge)); t4.push({dev:h.name,cmd:h.check[0]+(far?' · ping 8.8.8.8':''),expect:'Replies.'}); });
@@ -1053,7 +1061,7 @@ function applyTable(st,text){ var rep=[], prev=null, C=analyse(st);
     if(d.type==='router'){ if(p==='GigabitEthernet0/0/0') return 'GigabitEthernet0/0'; if(p==='GigabitEthernet0/0/1'||p==='GigabitEthernet0/1/1') return 'GigabitEthernet0/1'; if(p==='GigabitEthernet0/0/2') return 'GigabitEthernet0/2'; }
     return p; }
   String(text||'').split(/\r?\n/).forEach(function(line){ var raw=line.trim(); if(!raw) return; if(/device/i.test(raw)&&/interface/i.test(raw)) return; if(/^[-|=+\s]+$/.test(raw)) return;
-    var s=raw.replace(/[–—]/g,'-').replace(/[()]/g,' ').replace(/\b(first|last)\s+usable(?:\s+(?:ip\s+)?address(?:es)?)?/ig,function(_,w){return ' '+w.toUpperCase()+'USABLE ';}).replace(/\buse\s+(?:an?\s+)?appropriate\s+ip(?:\s+address(?:es)?)?/ig,' SUITABLE ').replace(/\bappropriate(?:\s+ip(?:\s+address(?:es)?)?)?/ig,' SUITABLE ').replace(/refer(?:\s+to)?\s+appendix\s+a/ig,' APPX ').replace(/appendix\s+a/ig,' APPX ').replace(/suitable\s+ip(?:\s+address)?/ig,' SUITABLE ').replace(/\bsuitable\b/ig,' SUITABLE ').replace(/[|,;\t]+/g,' ').replace(/(\d)\s+\/\s*(\d)/g,'$1 /$2');
+    var s=raw.replace(/[–—]/g,'-').replace(/[()]/g,' ').replace(/\b(first|last)\s+usable(?:\s+(?:ip\s+)?address(?:es)?)?/ig,function(_,w){return ' '+w.toUpperCase()+'USABLE ';}).replace(/\buse\s+(?:an?\s+)?appropriate\s+ip(?:\s+address(?:es)?)?/ig,' SUITABLE ').replace(/\bappropriate(?:\s+ip(?:\s+address(?:es)?)?)?/ig,' SUITABLE ').replace(/refer(?:\s+to)?\s+appendix\s+a/ig,' APPX ').replace(/appendix\s+a/ig,' APPX ').replace(/suitable\s+(?:subnet\s+)?mask/ig,' SUITMASK ').replace(/suitable\s+ip(?:\s+address)?(?:\s*\/\s*mask)?/ig,' SUITABLE ').replace(/\bsuitable\b/ig,' SUITABLE ').replace(/[|,;\t]+/g,' ').replace(/(\d)\s+\/\s*(\d)/g,'$1 /$2');
     var tok=s.split(/\s+/).filter(Boolean), dev=null, i=0, d=devByName(st,tok[0])||devByName(st,tok[0].replace(/\/$/,''));
     if(d){ dev=d; i=1; prev=d; } else if(tok.length>1&&devByName(st,tok[0]+' '+tok[1])){ dev=devByName(st,tok[0]+' '+tok[1]); i=2; prev=dev; } else dev=prev;
     if(!dev){ rep.push({line:raw,ok:false,msg:'no device with that name on the canvas'}); return; }
@@ -1061,7 +1069,8 @@ function applyTable(st,text){ var rep=[], prev=null, C=analyse(st);
     for(;i<tok.length;i++){ var x=tok[i], m;
       if(x==='-'){ if(seenVal) quads.push(null); continue; }
       if(/^(FIRSTUSABLE|LASTUSABLE|first|last)$/.test(x)||/^(first|last)$/i.test(x)){ pick=/^f/i.test(x)?'first':'last'; seenVal=true; continue; }
-      if(x==='APPX'){ mode='appx'; seenVal=true; continue; } if(x==='SUITABLE'){ mode='suit'; seenVal=true; continue; } if(/^dhcp$/i.test(x)){ mode='dhcp'; seenVal=true; continue; }
+      if(x==='SUITMASK'||/^mask$/i.test(x)){ continue; }
+      if(x==='APPX'){ mode='appx'; seenVal=true; continue; } if(x==='SUITABLE'){ if(quads.length) continue; /* a Suitable after the address is the mask or gateway column */ mode='suit'; seenVal=true; continue; } if(/^dhcp$/i.test(x)){ mode='dhcp'; seenVal=true; continue; }
       if((m=x.match(/^\/(\d{1,2})$/))){ pfx=+m[1]; continue; }
       if(/^\d{1,2}$/.test(x)&&+x>=8&&+x<=32&&pfx===null&&seenVal){ pfx=+x; continue; }
       if((m=x.match(/^(\d+\.\d+\.\d+\.\d+)(?:\/(\d{1,2}))?$/))){ if(m[2]==null&&pfx===null&&/^255\./.test(x)&&parsePrefix(x)!==null&&seenVal){ pfx=parsePrefix(x); continue; } if(ip2n(m[1])===null) continue; quads.push(m[1]); if(m[2]!=null&&pfx===null) pfx=+m[2]; seenVal=true; continue; }
@@ -1075,7 +1084,9 @@ function applyTable(st,text){ var rep=[], prev=null, C=analyse(st);
         if(!hit){ rep.push({line:raw,ok:false,msg:'no switch has a port range for '+shortPort(ports[0])+(ports.length>1?'-'+portNum(ports[ports.length-1]):'')+' yet. Right-click the switch, add the range, then press Apply again'}); return; }
         var v=st.vlans[hit.vlan]=st.vlans[hit.vlan]||{}; if(gw) v.gw=gw; if(pfx!==null) v.prefix=String(pfx); if(dns) v.dns=dns; v.mode=(mode==='dhcp'||!ip)?'dhcp':'static'; delete v.assumed; if(isHost(dev)&&ip&&mode!=='dhcp') st.addr[dev.id+'|NIC']={ip:ip,p:pfx!==null?String(pfx):''};
         rep.push({line:raw,ok:true,msg:'VLAN '+hit.vlan+' on '+hsw.name+': '+(v.mode==='dhcp'?'DHCP':'static')+(v.gw?', gateway '+v.gw:'')+(v.prefix?' /'+v.prefix:'')+(v.dns?', DNS '+v.dns:'')}); return; }
-      var key=dev.id+'|NIC'; if(mode==='dhcp'){ dev.cfg.mode='dhcp'; delete st.addr[key]; rep.push({line:raw,ok:true,msg:dev.name+': DHCP client'}); return; }
+      var key=dev.id+'|NIC', hm=C.mem[key], hv=(hm&&hm.seg.kind==='vlan')?(st.vlans[hm.seg.vlan]=st.vlans[hm.seg.vlan]||{}):null; if(hv){ if(gw) hv.gw=gw; if(pfx!==null) hv.prefix=String(pfx); if(dns) hv.dns=dns; if(gw||pfx!==null) delete hv.assumed; }
+      if(mode==='suit'||mode==='appx'){ delete st.addr[key]; rep.push({line:raw,ok:true,msg:dev.name+': filled in automatically (suitable IP)'}); return; }
+      if(mode==='dhcp'){ dev.cfg.mode='dhcp'; delete st.addr[key]; rep.push({line:raw,ok:true,msg:dev.name+': DHCP client'}); return; }
       if(ip){ st.addr[key]={ip:ip,p:pfx!==null?String(pfx):''}; rep.push({line:raw,ok:true,msg:dev.name+' = '+ip+(pfx!==null?'/'+pfx:'')}); return; }
       rep.push({line:raw,ok:false,msg:'no IP address found in this line'}); return; }
     if(dev.type==='isp'){ rep.push({line:raw,ok:false,msg:'the ISP side comes from Appendix A'}); return; }
@@ -1110,7 +1121,7 @@ function preset(which,pt){ var st=newState(); if(pt) st.platform='pt';
     rng('SW1','G1/0/2-11',10,['starv']); rng('SW1','G1/0/13-23',20,['dai']); devByName(st,'R1').cfg.dhcpServer=true;
     st.vlans['10']={gw:'192.168.10.1',prefix:'24',dns:'8.8.8.8',mode:'dhcp'}; st.vlans['20']={gw:'192.168.20.1',prefix:'24',dns:'8.8.8.8',mode:'dhcp'}; ad('R1','G0/0/1','192.168.30.81',29); }
   if(q2){ dv('fw','FW1',640,70); dv('router','R2',830,70); dv('isp','ISP',830,230); dv('pc','PC-B',640,230);
-    cb('FW1','E1/1','R2','G0/1/1'); cb('R2','G0/0/0','ISP',null); cb('FW1','E1/3','PC-B',null);
+    cb('FW1','E1/1','R2','G0/0/1'); cb('R2','G0/0/0','ISP',null); cb('FW1','E1/3','PC-B',null);
     devByName(st,'PC-B').cfg.roles.web=true; ad('FW1','E1/1','192.168.40.101',30); ad('PC-B',null,'192.168.50.202',29); devByName(st,'FW1').cfg.slow=true; devByName(st,'R2').cfg.antiSpoof=true; }
   if(which==='A3') cb('SW2','G1/0/2','FW1','E1/2');
   if(which==='B'){ dv('pc','PC-A',110,470); dv('l2sw','SW1',150,340); dv('l2sw','SW2',390,340); dv('pc','PC-B',430,470); dv('l3sw','DSW1',270,180); dv('fw','FW1',520,180); dv('server','PC-C',520,50); dv('server','Web',520,330); dv('router','R1',730,180); dv('isp','ISP',880,180);

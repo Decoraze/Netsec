@@ -117,13 +117,14 @@ function demo(C,configs){ var st=C.st, s1=[], s2=[], proofs=[], hints=[];
   if(t2.length) tests.push({title:'2. Every link, device to device',rows:t2});
   // 3. Internet
   var t3=[], ispIp=C.A.isp; C.segs.forEach(function(s){ if(s.kind==='wan'){ var im=s.members.filter(function(m){return m.kind==='isp';})[0]; if(im&&C.ip[im.key]) ispIp=C.ip[im.key].ip; } });
-  if(C.hasIsp&&edge){ t3.push({dev:edge.name,cmd:'ping '+ispIp,expect:'!!!!!  If it fails: the ISP cable goes in the first left-most ID port on the rack panel (ISP1, Lab 1.6 Appendix A).'});
+  if(C.hasIsp&&edge){ t3.push({dev:edge.name,cmd:'ping '+ispIp,expect:'!!!!!  If it fails: the ISP cable goes in the '+(C.A.isp2?'second ID port on the rack panel (ISP2, Lab 1.6 Appendix A)':'first left-most ID port on the rack panel (ISP1, Lab 1.6 Appendix A)')+'.'});
+    var noNat=!!(edge.cfg&&edge.cfg.noNat);
     var inM=null; Object.keys(C.mem).forEach(function(k){ var m=C.mem[k]; if(!inM&&m.d===edge&&m.seg.kind!=='wan'&&m.kind!=='mgmt'&&C.ip[k]&&C.ip[k].ip) inM=m; });
-    if(edge.type==='router'){ if(inM) t3.push({dev:edge.name,cmd:'ping 8.8.8.8 source '+inM.port,expect:'!!!!!  A plain "ping 8.8.8.8" typed on '+edge.name+' fails and that is normal: it leaves with the ISP-link address, which NAT does not translate.'}); }
+    if(edge.type==='router'){ if(inM) t3.push({dev:edge.name,cmd:'ping 8.8.8.8 source '+inM.port,expect:noNat?'!!!!!  (no NAT: this works only if the ISP routes the public block back to '+edge.name+')':'!!!!!  A plain "ping 8.8.8.8" typed on '+edge.name+' fails and that is normal: it leaves with the ISP-link address, which NAT does not translate.'}); }
     var hasDef={}; configs.forEach(function(K){ hasDef[K.d.id]=K.L.some(function(l){ return /^(ip route|route \S+) 0\.0\.0\.0 0\.0\.0\.0 /.test(l.s); }); });
     st.devices.forEach(function(d){ if(d===edge||!isL3(d)||!reach(d,edge)||!hasDef[d.id]) return; t3.push({dev:d.name,cmd:'ping 8.8.8.8',expect:'!!!!!'}); });
-    if(edge.type==='router') t3.push({dev:edge.name,cmd:'show ip nat translations',expect:'inside addresses shown as '+(C.A.pool1?C.A.pool1+' to '+C.A.pool2:'a public address')+((C.A.stat&&C.roleIp('web').length)?'; the web server always as '+C.A.stat:'')}); }
-  if(t3.length) tests.push({title:'3. Internet through NAT',rows:t3});
+    if(edge.type==='router'&&!noNat) t3.push({dev:edge.name,cmd:'show ip nat translations',expect:'inside addresses shown as '+(C.A.pool1?C.A.pool1+' to '+C.A.pool2:'a public address')+((C.A.stat&&C.roleIp('web').length)?'; the web server always as '+C.A.stat:'')}); }
+  if(t3.length) tests.push({title:(edge&&edge.cfg&&edge.cfg.noNat)?'3. Internet (routed, no NAT)':'3. Internet through NAT',rows:t3});
   // 4. PCs
   var t4=[]; vsegs.forEach(function(s){ var r=s.ranges[0], sw=C.D[r.dev], far=(C.hasIsp&&edge&&reach(sw,edge)); t4.push({dev:'PC on '+sw.name+' '+shortPort(r.x.pr.ports[0])+' (VLAN '+s.vlan+')',cmd:(s.dhcp?'ipconfig /release · ipconfig /renew · ':'')+'ping '+s.gw+(far?' · ping 8.8.8.8':''),expect:(s.dhcp?'an address in '+s.net.key+', gateway '+s.gw+'. ':'')+'Replies.'}); });
   hosts.forEach(function(h){ if(h.dhcp||!h.check.length) return; var hd=st.devices.filter(function(d){return d.name===h.name;})[0], far=(C.hasIsp&&edge&&hd&&reach(hd,edge)); t4.push({dev:h.name,cmd:h.check[0]+(far?' · ping 8.8.8.8':''),expect:'Replies.'}); });

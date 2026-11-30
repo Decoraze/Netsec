@@ -7,7 +7,7 @@ const Q2head=`Set up the network topology as shown in Figure 2. Configure firewa
 const Q2=Q2head+`Configure security on FW1 to defend against external attackers from conducting: Slowloris attacks on the Web server In addition, configure security on R2 to defend against PC-B from conducting: IP addess spoofing out to the Internet When done, inform the examiner for demo.`;
 const Q2alt=Q2head+`In addition, configure security to defend against external attackers from conducting: Ping sweeping and port scanning attacks When ready, inform the examiner for demo.`;
 const T1=`R1 G0/0/1 192.168.30.81 /29 - -\nPC-A G1/0/2-11 DHCP /24 192.168.10.1 8.8.8.8\nG1/0/13-23 DHCP /24 192.168.20.1 8.8.8.8`;
-const T2=`R2 G0/0/0 Refer Appendix A\nG0/1/1 Suitable IP\nFW1 E1/1 192.168.40.101/30\nE1/3 Suitable IP\nPC-B - 192.168.50.202/29`;
+const T2=`R2 G0/0/0 Refer Appendix A\nG0/0/1 Suitable IP\nFW1 E1/1 192.168.40.101/30\nE1/3 Suitable IP\nPC-B - 192.168.50.202/29`;
 
 let page, clicks=0, keys=0, drags=0, fails=0, log=[];
 function ok(c,msg){ if(!c){ fails++; log.push('   FAIL: '+msg); } }
@@ -49,7 +49,7 @@ async function buildQ1(){ // Figure 1
   await cable('R1','G0/0/1','SW2','G1/0/1'); await cable('SW2','G1/0/12','DSW1','G1/0/13'); await cable('SW2','G1/0/13','DSW2','G1/0/13'); await cable('DSW1','G1/0/12','DSW2','G1/0/12'); await cable('DSW1','G1/0/1','SW1','G1/0/1'); await cable('DSW2','G1/0/24','SW1','G1/0/24'); await cable('PC-A',null,'SW1','G1/0/2'); await esc(); }
 async function buildQ2(x0){ // Figure 2 (x0 = horizontal offset)
   await drop('fw',x0,70); await drop('router',x0+190,70,'R2'); await drop('isp',x0+190,230); await drop('pc',x0,230,'PC-B');
-  await cable('FW1','E1/1','R2','G0/1/1'); await cable('R2','G0/0/0','ISP',null); await cable('FW1','E1/3','PC-B',null); await esc(); }
+  await cable('FW1','E1/1','R2','G0/0/1'); await cable('R2','G0/0/0','ISP',null); await cable('FW1','E1/3','PC-B',null); await esc(); }
 
 (async()=>{
   const br=await chromium.launch(); page=await br.newPage({viewport:{width:1500,height:950}});
@@ -116,7 +116,7 @@ async function buildQ2(x0){ // Figure 2 (x0 = horizontal offset)
   await page.click('#bNew'); t0=Date.now(); reset(); await buildQ2(300);
   chips=await detect(Q2); rep=await table(T2); cs=await cfgs(); rs=await result(); same(cs,'A2','S2 alone'); ok(rs.warns.length===0,'S2 alone warnings: '+rs.warns.join(' / '));
   { const g=await page.evaluate(()=>window.TOOL.result.grid.filter(r=>r.t==='if').map(r=>r.dev+' '+r.iface+' '+(r.ip||r.autoIp)+(r.p?'/'+r.p:r.autoP)+' ['+r.src+'] '+r.rule)); log.push('   S2 auto-filled addresses: '+g.join(' | '));
-    ok(g.some(x=>/R2 G0\/1\/1 192.168.40.102\/30 \[auto\] \/30 link: the other usable address/.test(x)),'S2: R2 G0/1/1 suitable IP'); ok(g.some(x=>/FW1 E1\/3 192.168.50.201\/29 \[auto\] first usable/.test(x)),'S2: FW1 E1/3 suitable IP'); ok(g.some(x=>/R2 G0\/0\/0 172.17.9.17\/30 \[appx\]/.test(x)),'S2: R2 G0/0/0 from Appendix A'); }
+    ok(g.some(x=>/R2 G0\/0\/1 192.168.40.102\/30 \[auto\] \/30 link: the other usable address/.test(x)),'S2: R2 G0/0/1 suitable IP'); ok(g.some(x=>/FW1 E1\/3 192.168.50.201\/29 \[auto\] first usable/.test(x)),'S2: FW1 E1/3 suitable IP'); ok(g.some(x=>/R2 G0\/0\/0 172.17.9.17\/30 \[appx\]/.test(x)),'S2: R2 G0/0/0 from Appendix A'); }
   report('S2 alone (empty canvas)',t0); await page.screenshot({path:'shots/s2.png'});
   await page.click('#bNew'); t0=Date.now(); reset(); await buildQ2(300);
   chips=await detect(Q2alt); log.push('   S2-alt detector: '+chips.join(' | ')); rep=await table(T2); cs=await cfgs(); rs=await result();

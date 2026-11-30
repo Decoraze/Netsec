@@ -1,6 +1,6 @@
 // Regression checks for the fixes from the 10-sheet cross-check (29 Nov night)
 const E=require('./engine.js'); let bad=0; function ok(c,m){ if(!c){ bad++; console.log('FAIL',m); } }
-const V='./xcheck/';
+const V='../xcheck/verify/';
 const fs=require('fs'), rd=f=>fs.existsSync(V+f)?fs.readFileSync(V+f,'utf8'):'';
 // 1 errdisable psecure with IP+MAC spoofing only
 { const st=E.preset('A1'); const sw=E.devByName(st,'SW1'); sw.cfg.ranges[0].d={starv:false,ipsgm:true}; sw.cfg.errSec='40'; const L=E.run(st).configs.find(k=>k.name==='SW1').lines; ok(L.includes('errdisable recovery cause psecure-violation')&&L.includes('errdisable recovery interval 40'),'ipsgm auto-recover'); }

@@ -1,0 +1,13 @@
+const { chromium } = require('playwright'); const path=require('path');
+(async()=>{ const b=await chromium.launch(); const ctx=await b.newContext({viewport:{width:1400,height:1000},permissions:['clipboard-read','clipboard-write']}); const p=await ctx.newPage(); const errs=[]; p.on('pageerror',e=>errs.push(e.message)); p.on('dialog',d=>d.accept());
+  await p.goto('file://'+path.resolve('ict2217-topology-config-builder.html'));
+  await p.getByText('Past Q1+Q2+Q3',{exact:true}).first().click();
+  await p.waitForTimeout(400);
+  await p.locator('[data-tab="Demo"]').click(); await p.waitForTimeout(300);
+  const n=await p.locator('.host').count(); console.log('host cards:',n);
+  const el=p.locator('#tabDemo'); await el.scrollIntoViewIfNeeded();
+  await p.locator('.hosts').screenshot({path:'hosts.png'});
+  await p.locator('[data-copyh="1:kali"]').click(); await p.waitForTimeout(200);
+  const clip=await p.evaluate(()=>navigator.clipboard.readText()).catch(e=>'clip-err '+e.message);
+  console.log('clipboard:\n'+clip); console.log('errors:',errs.length?errs:'none');
+  await b.close(); })();

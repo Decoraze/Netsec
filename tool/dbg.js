@@ -1,0 +1,14 @@
+const {chromium}=require('playwright');
+(async()=>{ const br=await chromium.launch(); const page=await br.newPage({viewport:{width:1500,height:950}});
+  page.on('pageerror',e=>console.log('ERR',e.message));
+  await page.goto('file://'+process.cwd()+'/ict2217-topology-config-builder.html'); 
+  await page.click('#bNew'); 
+  const names=async()=>page.evaluate(()=>window.TOOL.state.devices.map(d=>d.name+'@'+d.x+','+d.y).join(' '));
+  const ae=async()=>page.evaluate(()=>{ const a=document.activeElement; return a.tagName+'#'+a.id+' p='+(a.dataset&&a.dataset.p); });
+  const pb=await (await page.$('#pal-router')).boundingBox(), b=await (await page.$('#canvas')).boundingBox();
+  await page.mouse.move(pb.x+pb.width/2,pb.y+pb.height/2); await page.mouse.down(); await page.mouse.move(b.x+460,b.y+50,{steps:4}); await page.mouse.move(b.x+490,b.y+70,{steps:3}); await page.mouse.up();
+  console.log('after drop',await names(),'| active',await ae());
+  await page.mouse.dblclick(b.x+490,b.y+70); console.log('after dblclick active',await ae());
+  await page.keyboard.press('Control+A'); await page.keyboard.type('R2'); console.log('typed, active',await ae(), await names());
+  await page.keyboard.press('Enter'); await page.waitForTimeout(50); console.log('after enter',await names(),'| active',await ae());
+  await br.close(); })();

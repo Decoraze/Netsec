@@ -89,7 +89,7 @@ function applyTable(st,text){ var rep=[], prev=null, C=analyse(st);
     if(d.type==='router'){ if(p==='GigabitEthernet0/0/0') return 'GigabitEthernet0/0'; if(p==='GigabitEthernet0/0/1'||p==='GigabitEthernet0/1/1') return 'GigabitEthernet0/1'; if(p==='GigabitEthernet0/0/2') return 'GigabitEthernet0/2'; }
     return p; }
   String(text||'').split(/\r?\n/).forEach(function(line){ var raw=line.trim(); if(!raw) return; if(/device/i.test(raw)&&/interface/i.test(raw)) return; if(/^[-|=+\s]+$/.test(raw)) return;
-    var s=raw.replace(/[–—]/g,'-').replace(/[()]/g,' ').replace(/\b(first|last)\s+usable(?:\s+(?:ip\s+)?address(?:es)?)?/ig,function(_,w){return ' '+w.toUpperCase()+'USABLE ';}).replace(/\buse\s+(?:an?\s+)?appropriate\s+ip(?:\s+address(?:es)?)?/ig,' SUITABLE ').replace(/\bappropriate(?:\s+ip(?:\s+address(?:es)?)?)?/ig,' SUITABLE ').replace(/refer(?:\s+to)?\s+appendix\s+a/ig,' APPX ').replace(/appendix\s+a/ig,' APPX ').replace(/suitable\s+ip(?:\s+address)?/ig,' SUITABLE ').replace(/\bsuitable\b/ig,' SUITABLE ').replace(/[|,;\t]+/g,' ').replace(/(\d)\s+\/\s*(\d)/g,'$1 /$2');
+    var s=raw.replace(/[–—]/g,'-').replace(/[()]/g,' ').replace(/\b(first|last)\s+usable(?:\s+(?:ip\s+)?address(?:es)?)?/ig,function(_,w){return ' '+w.toUpperCase()+'USABLE ';}).replace(/\buse\s+(?:an?\s+)?appropriate\s+ip(?:\s+address(?:es)?)?/ig,' SUITABLE ').replace(/\bappropriate(?:\s+ip(?:\s+address(?:es)?)?)?/ig,' SUITABLE ').replace(/refer(?:\s+to)?\s+appendix\s+a/ig,' APPX ').replace(/appendix\s+a/ig,' APPX ').replace(/suitable\s+(?:subnet\s+)?mask/ig,' SUITMASK ').replace(/suitable\s+ip(?:\s+address)?(?:\s*\/\s*mask)?/ig,' SUITABLE ').replace(/\bsuitable\b/ig,' SUITABLE ').replace(/[|,;\t]+/g,' ').replace(/(\d)\s+\/\s*(\d)/g,'$1 /$2');
     var tok=s.split(/\s+/).filter(Boolean), dev=null, i=0, d=devByName(st,tok[0])||devByName(st,tok[0].replace(/\/$/,''));
     if(d){ dev=d; i=1; prev=d; } else if(tok.length>1&&devByName(st,tok[0]+' '+tok[1])){ dev=devByName(st,tok[0]+' '+tok[1]); i=2; prev=dev; } else dev=prev;
     if(!dev){ rep.push({line:raw,ok:false,msg:'no device with that name on the canvas'}); return; }
@@ -97,7 +97,8 @@ function applyTable(st,text){ var rep=[], prev=null, C=analyse(st);
     for(;i<tok.length;i++){ var x=tok[i], m;
       if(x==='-'){ if(seenVal) quads.push(null); continue; }
       if(/^(FIRSTUSABLE|LASTUSABLE|first|last)$/.test(x)||/^(first|last)$/i.test(x)){ pick=/^f/i.test(x)?'first':'last'; seenVal=true; continue; }
-      if(x==='APPX'){ mode='appx'; seenVal=true; continue; } if(x==='SUITABLE'){ mode='suit'; seenVal=true; continue; } if(/^dhcp$/i.test(x)){ mode='dhcp'; seenVal=true; continue; }
+      if(x==='SUITMASK'||/^mask$/i.test(x)){ continue; }
+      if(x==='APPX'){ mode='appx'; seenVal=true; continue; } if(x==='SUITABLE'){ if(quads.length) continue; /* a Suitable after the address is the mask or gateway column */ mode='suit'; seenVal=true; continue; } if(/^dhcp$/i.test(x)){ mode='dhcp'; seenVal=true; continue; }
       if((m=x.match(/^\/(\d{1,2})$/))){ pfx=+m[1]; continue; }
       if(/^\d{1,2}$/.test(x)&&+x>=8&&+x<=32&&pfx===null&&seenVal){ pfx=+x; continue; }
       if((m=x.match(/^(\d+\.\d+\.\d+\.\d+)(?:\/(\d{1,2}))?$/))){ if(m[2]==null&&pfx===null&&/^255\./.test(x)&&parsePrefix(x)!==null&&seenVal){ pfx=parsePrefix(x); continue; } if(ip2n(m[1])===null) continue; quads.push(m[1]); if(m[2]!=null&&pfx===null) pfx=+m[2]; seenVal=true; continue; }
@@ -111,7 +112,9 @@ function applyTable(st,text){ var rep=[], prev=null, C=analyse(st);
         if(!hit){ rep.push({line:raw,ok:false,msg:'no switch has a port range for '+shortPort(ports[0])+(ports.length>1?'-'+portNum(ports[ports.length-1]):'')+' yet. Right-click the switch, add the range, then press Apply again'}); return; }
         var v=st.vlans[hit.vlan]=st.vlans[hit.vlan]||{}; if(gw) v.gw=gw; if(pfx!==null) v.prefix=String(pfx); if(dns) v.dns=dns; v.mode=(mode==='dhcp'||!ip)?'dhcp':'static'; delete v.assumed; if(isHost(dev)&&ip&&mode!=='dhcp') st.addr[dev.id+'|NIC']={ip:ip,p:pfx!==null?String(pfx):''};
         rep.push({line:raw,ok:true,msg:'VLAN '+hit.vlan+' on '+hsw.name+': '+(v.mode==='dhcp'?'DHCP':'static')+(v.gw?', gateway '+v.gw:'')+(v.prefix?' /'+v.prefix:'')+(v.dns?', DNS '+v.dns:'')}); return; }
-      var key=dev.id+'|NIC'; if(mode==='dhcp'){ dev.cfg.mode='dhcp'; delete st.addr[key]; rep.push({line:raw,ok:true,msg:dev.name+': DHCP client'}); return; }
+      var key=dev.id+'|NIC', hm=C.mem[key], hv=(hm&&hm.seg.kind==='vlan')?(st.vlans[hm.seg.vlan]=st.vlans[hm.seg.vlan]||{}):null; if(hv){ if(gw) hv.gw=gw; if(pfx!==null) hv.prefix=String(pfx); if(dns) hv.dns=dns; if(gw||pfx!==null) delete hv.assumed; }
+      if(mode==='suit'||mode==='appx'){ delete st.addr[key]; rep.push({line:raw,ok:true,msg:dev.name+': filled in automatically (suitable IP)'}); return; }
+      if(mode==='dhcp'){ dev.cfg.mode='dhcp'; delete st.addr[key]; rep.push({line:raw,ok:true,msg:dev.name+': DHCP client'}); return; }
       if(ip){ st.addr[key]={ip:ip,p:pfx!==null?String(pfx):''}; rep.push({line:raw,ok:true,msg:dev.name+' = '+ip+(pfx!==null?'/'+pfx:'')}); return; }
       rep.push({line:raw,ok:false,msg:'no IP address found in this line'}); return; }
     if(dev.type==='isp'){ rep.push({line:raw,ok:false,msg:'the ISP side comes from Appendix A'}); return; }
@@ -146,7 +149,7 @@ function preset(which,pt){ var st=newState(); if(pt) st.platform='pt';
     rng('SW1','G1/0/2-11',10,['starv']); rng('SW1','G1/0/13-23',20,['dai']); devByName(st,'R1').cfg.dhcpServer=true;
     st.vlans['10']={gw:'192.168.10.1',prefix:'24',dns:'8.8.8.8',mode:'dhcp'}; st.vlans['20']={gw:'192.168.20.1',prefix:'24',dns:'8.8.8.8',mode:'dhcp'}; ad('R1','G0/0/1','192.168.30.81',29); }
   if(q2){ dv('fw','FW1',640,70); dv('router','R2',830,70); dv('isp','ISP',830,230); dv('pc','PC-B',640,230);
-    cb('FW1','E1/1','R2','G0/1/1'); cb('R2','G0/0/0','ISP',null); cb('FW1','E1/3','PC-B',null);
+    cb('FW1','E1/1','R2','G0/0/1'); cb('R2','G0/0/0','ISP',null); cb('FW1','E1/3','PC-B',null);
     devByName(st,'PC-B').cfg.roles.web=true; ad('FW1','E1/1','192.168.40.101',30); ad('PC-B',null,'192.168.50.202',29); devByName(st,'FW1').cfg.slow=true; devByName(st,'R2').cfg.antiSpoof=true; }
   if(which==='A3') cb('SW2','G1/0/2','FW1','E1/2');
   if(which==='B'){ dv('pc','PC-A',110,470); dv('l2sw','SW1',150,340); dv('l2sw','SW2',390,340); dv('pc','PC-B',430,470); dv('l3sw','DSW1',270,180); dv('fw','FW1',520,180); dv('server','PC-C',520,50); dv('server','Web',520,330); dv('router','R1',730,180); dv('isp','ISP',880,180);

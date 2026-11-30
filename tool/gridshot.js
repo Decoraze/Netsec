@@ -1,0 +1,12 @@
+const {chromium}=require('playwright'); const E=require('./engine.js');
+(async()=>{ let st=E.preset('A1',true);
+ const sw1=st.devices.find(d=>d.name==='SW1'); sw1.cfg.ranges=[Object.assign(E.rangeDef(),{ports:'Fa0/2-9',vlan:'30'}),Object.assign(E.rangeDef(),{ports:'Fa0/10-20',vlan:'40'})];
+ sw1.cfg.ranges[0].d.mac=true; sw1.cfg.ranges[0].d.bpdu=true; sw1.cfg.ranges[1].d.rogue=true; sw1.cfg.ranges[1].d.bpdu=true; st.vlans={}; st.addr={};
+ E.applyTable(st,'R1 G0/0/1 10.0.5.33 29\nSW1 G1/0/2-9 DHCP 24 172.16.30.254 8.8.8.8\nSW1 G1/0/10-20 DHCP 25 172.16.40.1 8.8.8.8');
+ const br=await chromium.launch(); const page=await br.newPage({viewport:{width:1366,height:900},deviceScaleFactor:1}); page.on('dialog',d=>d.accept());
+ await page.goto('file://'+process.cwd()+'/ict2217-topology-config-builder.html'); await page.evaluate(s=>window.TOOL.set(s),st); await page.addStyleTag({content:'header.top{display:none!important} #sAddr table td:last-child{min-width:190px}'}); await page.waitForTimeout(300);
+ const el=await page.$('#grid')||await page.$('#gridBox'); 
+ const sel=await page.evaluate(()=>{ const t=document.querySelector('table.grid')||document.querySelector('#sAddr table'); if(!t) return null; t.id=t.id||'gridT'; return '#'+t.id; });
+ const g=await page.$(sel); await g.scrollIntoViewIfNeeded(); await g.screenshot({path:'shots/grid.png'});
+ const rows=await page.evaluate(s=>{ const t=document.querySelector(s), r0=t.getBoundingClientRect(); return [...t.querySelectorAll('tr')].map(tr=>{ const b=tr.getBoundingClientRect(); return {y:b.top-r0.top,h:b.height,t:tr.innerText.replace(/\s+/g,' ').slice(0,90)}; }); },sel);
+ console.log(JSON.stringify(rows)); const sz=await g.boundingBox(); console.log(JSON.stringify(sz)); await br.close(); })();

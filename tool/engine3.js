@@ -183,7 +183,14 @@ function generate(C){
     mem.sort(function(a,b){ return ((a.seg.kind==='wan'?0:1)-(b.seg.kind==='wan'?0:1))||portSort(a.port,b.port); });
     K.role=isEdge?'edge router (ISP link, NAT)':(cfg.dhcpServer?'internal router, DHCP server':'internal router');
     A(K,'enable'); A(K,'configure terminal'); A(K,'hostname '+d.name);
+    if(!C.pt&&mem.some(function(m){return m.port==='GigabitEthernet0/1/1';})) C.warn(d.name+' G0/1/1 is cabled. On the SSNL lab routers G0/1/1 is the lab management port: move this cable to G0/0/1 on the canvas (and on the rack) unless the examiner says otherwise.',d.name);
     var poolOk=!!(A0.pub&&A0.pool1&&A0.pool2)&&!cfg.patIf, pubNet=A0.pub, statUsed={};
+    var inPubN=function(n){ return pubNet&&n!==null&&n>=pubNet.netn&&n<=pubNet.bcn; };
+    /* inside subnets that already use public addresses (e.g. PC-C on a public /30): kept out of NAT and out of the pool */
+    var pubSegs=(isEdge&&pubNet&&!cfg.noNat)?insideSegs.filter(function(s){ return s.net&&inPubN(s.net.netn); }):[];
+    var pool1=A0.pool1, pool2=A0.pool2; if(pubSegs.length&&poolOk){ var a1=ip2n(A0.pool1), a2=ip2n(A0.pool2), bad=function(n){ return pubSegs.some(function(s){ return n>=s.net.netn&&n<=s.net.bcn; }); }, best=null, cur=null;
+      for(var n=a1;n<=a2;n++){ if(bad(n)){ cur=null; continue; } if(!cur) cur=[n,n]; else cur[1]=n; if(!best||cur[1]-cur[0]>best[1]-best[0]) best=cur.slice(); }
+      if(best){ pool1=n2ip(best[0]); pool2=n2ip(best[1]); C.note(d.name,'ip nat pool PUBLIC '+pool1+' '+pool2,'The rest of the public block is used inside ('+pubSegs.map(function(s){return s.net.key;}).join(', ')+'), so the pool stops before it'); } else { poolOk=false; C.warn(d.name+': the whole NAT pool overlaps inside public subnets '+pubSegs.map(function(s){return s.net.key;}).join(', ')+'. Set the pool by hand in the Appendix A box.',d.name); } }
     if(isEdge&&poolOk){ var p1=ip2n(A0.pool1), p2=ip2n(A0.pool2), sn=ip2n(A0.stat); if(sn!==null&&p1!==null&&p2!==null&&sn>=p1&&sn<=p2&&pubWebs.length) C.warn('The web server\'s public address '+A0.stat+' is inside the NAT pool '+A0.pool1+' – '+A0.pool2+'. Keep it outside: end the pool one address earlier, or pick another static address (Appendix A box).',d.name); if(pubNet&&p2!==null&&(p2>=pubNet.bcn||p1<=pubNet.netn)) C.warn('The NAT pool '+A0.pool1+' – '+A0.pool2+' includes the network or broadcast address of '+pubNet.key+'. Usable: '+pubNet.first+' – '+pubNet.last+'.',d.name); }
     var asl=[];
     if(cfg.antiSpoof){ var inM=mem.filter(function(m){ return m.seg.kind!=='wan'&&!vrfPort(d,m.port); });
@@ -216,14 +223,14 @@ function generate(C){
       A(K,' no shutdown'); A(K,' exit'); });
     t3rest(K,t3);
     dhcpPools(K,d);
-    if(isEdge&&!cfg.noNat&&pubNet){ var inPub=[]; st.devices.forEach(function(x){ Object.keys(C.mem).forEach(function(k){ var mm=C.mem[k]; if(mm.d!==x) return; var ip=C.ip[k]&&C.ip[k].ip, n=ip?ip2n(ip):null; if(n!==null&&n>=pubNet.netn&&n<=pubNet.bcn&&mm.seg.kind!=='wan') inPub.push(x.name+' '+ip); }); }); if(inPub.length) C.warn(d.name+': inside addresses are in the public block ('+inPub.slice(0,3).join(', ')+'). If the paper says "without the use of NAT", right-click '+d.name+' and tick "No NAT".',d.name); }
+    if(isEdge&&!cfg.noNat&&pubNet){ var inPub=[]; st.devices.forEach(function(x){ Object.keys(C.mem).forEach(function(k){ var mm=C.mem[k]; if(mm.d!==x) return; var ip=C.ip[k]&&C.ip[k].ip, n=ip?ip2n(ip):null; if(n!==null&&n>=pubNet.netn&&n<=pubNet.bcn&&mm.seg.kind!=='wan') inPub.push(x.name+' '+ip); }); }); if(inPub.length) C.warn(d.name+': inside addresses are in the public block ('+inPub.slice(0,3).join(', ')+'). Those subnets are left out of NAT-INSIDE and the pool, and are routed as they are. Tick "No NAT" only if the paper says "without the use of NAT".',d.name); }
     if(isEdge&&cfg.noNat) C.note(K.name,'no ip nat lines','"No NAT" is ticked: inside hosts use public addresses, routed by '+K.name+' (the ISP routes the public block to it)');
     if(isEdge&&!cfg.noNat){ var wm=mem.filter(function(m){return m.seg.kind==='wan';})[0];
-      var ins=insideFor(d); if(ins.length){ A(K,'ip access-list standard NAT-INSIDE'); ins.forEach(function(s){ A(K,' permit '+s.net.net+' '+s.net.wc); }); A(K,' exit');
-        if(poolOk){ A(K,'ip nat pool PUBLIC '+A0.pool1+' '+A0.pool2+' netmask '+(pubNet?pubNet.mask:'255.255.255.248')); A(K,'ip nat inside source list NAT-INSIDE pool PUBLIC overload'); }
+      var ins=insideFor(d); if(ins.length){ A(K,'ip access-list standard NAT-INSIDE'); ins.filter(function(s){ return pubSegs.indexOf(s)<0; }).forEach(function(s){ A(K,' permit '+s.net.net+' '+s.net.wc); }); A(K,' exit');
+        if(poolOk){ A(K,'ip nat pool PUBLIC '+pool1+' '+pool2+' netmask '+(pubNet?pubNet.mask:'255.255.255.248')); A(K,'ip nat inside source list NAT-INSIDE pool PUBLIC overload'); }
         else if(wm) A(K,'ip nat inside source list NAT-INSIDE interface '+wm.port+' overload');
         C.note(K.name,'NAT-INSIDE + PUBLIC pool (overload)','Inside hosts reach the Internet through '+K.name+'. Every inside subnet is in NAT-INSIDE; the pool is the Appendix A public block'); }
-      pubWebs.forEach(function(w,i){ if(i===0&&A0.stat) A(K,'ip nat inside source static '+w.ip+' '+A0.stat,'Outside users reach the web server '+w.d.name+' at the public address '+A0.stat+' (the address outside the pool)'); else C.warn('Only one public static address is known. Add the static NAT for '+w.d.name+' by hand.',d.name); });
+      pubWebs.filter(function(w){ return !inPubN(ip2n(w.ip)); }).forEach(function(w,i){ if(i===0&&A0.stat) A(K,'ip nat inside source static '+w.ip+' '+A0.stat,'Outside users reach the web server '+w.d.name+' at the public address '+A0.stat+' (the address outside the pool)'); else C.warn('Only one public static address is known. Add the static NAT for '+w.d.name+' by hand.',d.name); });
       K.ver.push('show ip nat translations'); }
     routes(K,d);
     if(t3){ t3.post.forEach(function(l){A(K,l);}); K.part2=t3.part2; K.ver=K.ver.concat(t3.ver); }

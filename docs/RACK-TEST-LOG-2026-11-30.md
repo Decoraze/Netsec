@@ -58,3 +58,20 @@ Not run: RADIUS, ASA scan shun, routed link between two L3 switches.
 - Friend's ICT2217_Practical_Guide.html: agrees on Appendix A and switch defences. Wrong for the lab: ASA `write erase`; one `ip domain-name`; NetFlow `collect counter` without `long` on switches; G0/1/1 used for the firewall link and for a VRF.
 - Friend's rack guide v3 (1C): agrees on command forms. No HSRP tracking lines; ping sweep on FW1 answered with "no extra commands"; NTP untested there.
 - Independent review of Runs 1 and 2: no config faults; warned about hand-typed addresses.
+
+## Evening (18:15-19:30), run sheet blocks and new features
+| Test | Result |
+|---|---|
+| Block 1 (router-on-a-stick R1 with two VLANs, SW1 snooping + DAI, FW1 + R2 + web server PC-C, NTP) | all SEEN: DHCP in both VLANs through the trunk, DAI Active, PC-C page from outside, FW1 `Clock is synchronized` from R2 |
+| Block 1c join (R1 G0/0/0 - FW1 E1/2, "only the new lines") | SEEN: only new lines pasted, firewall names unchanged, Internet from the VLANs |
+| Renaming the port that holds `outside` (`nameif r1` on E1/1) frees the name for another port | SEEN |
+| DHCP starvation (scapy) on SW1 | `err-disabled dhcp-rate-limit`, recovered after the interval (SEEN) |
+| arpspoof on SW1 | `%SW_DAI-4-DHCP_SNOOPING_DENY`, 40 dropped (SEEN) |
+| nmap sweep / scan from outside against FW1 | 0 hosts up; only 80/tcp open (SEEN) |
+| hping3 SYN flood against the web server | `current conns 5, drop 12836`, page stayed up (SEEN) |
+| OSPF (tool's new tick): R1 G0/1/0 - DSW1 G1/0/24, DSW1 - SW2 | `FULL/DR` both sides, `O 192.168.30.0/24`, `O 192.168.40.0/24`, DHCP relay with no static routes (SEEN) |
+| L2 EtherChannel (tool's new feature): DSW1 G1/0/1-2 passive, SW2 G1/0/23-24 active | `Po1(SU)` LACP, both ports `(P)` on both switches; SW2 `Port-channel1` trusted for snooping; OSPF FULL through it; PC-B DHCP (SEEN) |
+Mistakes: EtherChannel first tried on SW2 still holding Set 4's port security (a secured port will not bundle): reload both switches first.
+
+## Scenario run (22:00)
+46 practice scenarios were driven through the tool by agents and graded by other agents; see `docs/scenario-run-2026-11-30/FIXES.md`. Fixes are in the paste and table readers, warnings and test text; no rack-proven command form changed.

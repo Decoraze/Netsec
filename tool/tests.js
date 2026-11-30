@@ -11,11 +11,11 @@ ok(/Unplug at DSW2: G1\/0\/12, G1\/0\/13, G1\/0\/24/.test(t['5'][1].cmd),'DSW2 d
 ok(!/8\.8\.8\.8/.test(JSON.stringify(t['4'])),'Q1 PCs are not told to ping 8.8.8.8');
 // Q2 only
 st=E.preset('A2'); st.rack='1D'; t=T(st);
-ok(t['3']&&has(t['3'],'R2',/^ping 172\.17\.9\.18$/)&&has(t['3'],'R2',/^ping 8\.8\.8\.8 source GigabitEthernet0\/1\/1$/)&&has(t['3'],'FW1',/^ping 8\.8\.8\.8$/)&&has(t['3'],'R2',/show ip nat translations/),'Q2 Internet stage');
+ok(t['3']&&has(t['3'],'R2',/^ping 172\.17\.9\.18$/)&&has(t['3'],'R2',/^ping 8\.8\.8\.8 source GigabitEthernet0\/0\/1$/)&&has(t['3'],'FW1',/^ping 8\.8\.8\.8$/)&&has(t['3'],'R2',/show ip nat translations/),'Q2 Internet stage');
 ok(!t['5'],'Q2 has no failover stage');
 ok(t['4'].some(r=>/browse to http:\/\/203\.149\.210\.38/.test(r.cmd)),'outside browse to .38');
 ok(!JSON.stringify(t['2']).includes('172.17.9.18'),'ISP ping only once (stage 3)');
-ok(t.R.demo.hints.some(h=>/G0\/1\/1/.test(h)&&/management/.test(h))&&!t.R.warns.some(w=>/management link/.test(w.m)),'hint (not a warning) about router G0/1/1');
+ok(!t.R.warns.some(w=>/G0\/1\/1/.test(w.m)),'past Q2 preset now on G0/0/1, no G0/1/1 warning');
 // Q1 + Q2 on one canvas, NOT joined (his state this morning): Q1 devices must not be told to ping 8.8.8.8
 st=E.preset('A3'); st.rack='1D'; st.cables=st.cables.filter(c=>{const n=id=>st.devices.find(d=>d.id===id).name; return !([n(c.a.dev),n(c.b.dev)].sort().join()==='FW1,SW2');}); t=T(st);
 ok(!has(t['3'],'DSW1',/8\.8\.8\.8/)&&!has(t['3'],'R1',/8\.8\.8\.8/)&&has(t['3'],'FW1',/8\.8\.8\.8/),'unjoined: only the Q2 side pings 8.8.8.8');

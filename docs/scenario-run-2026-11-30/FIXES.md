@@ -56,3 +56,11 @@
 - VLAN names
 - Per-range port-security maximum
 - Relay-side Option 82
+
+## Group C (added 22:40 after all)
+- Management VLAN of an access switch: the L3 switch now gets that VLAN's interface (and HSRP with two L3 switches), routes reach it, and the access switch gets `ip default-gateway`. If no gateway is typed, the first usable address of the management subnet is used, with a warning. Fixed aaa-named-lists-sw and ntp-peers-hsrp (both were unreachable switches).
+- `enable secret` is written with SSH, privilege levels and console local login too (it used to be written only with AAA or views).
+- A parser-view user gets `aaa authorization exec default local` (needed to land in the view).
+- Warning when an NTP client authenticates to a device that has no NTP key.
+- Regression: all older scripts, the ten past papers and Paper D unchanged.
+- Notes PDF: new section E with by-hand blocks for Topic 3 extras, Option 82 on the relay, per-range port security, STP extras, ACL edits / time ranges / object groups, NAT without overload and L3 EtherChannel.

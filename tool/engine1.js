@@ -222,10 +222,11 @@ function analyse(st){
   // group info before SVIs
   function groupInfo(){ var G={}; Object.keys(uf.p).forEach(function(n){ var r=uf.find(n); (G[r]=G[r]||{E:[],S:[],ranges:[]}); var t=n.split('|'); if(t[0]==='E') G[r].E.push(t[1]+'|'+t.slice(2).join('|')); else G[r].S.push({dev:t[1],vlan:t[2]}); });
     st.devices.forEach(function(d){ (C.ranges[d.id]||[]).forEach(function(x){ var r=uf.find('S|'+d.id+'|'+x.vlan); G[r].ranges.push({dev:d.id,x:x}); }); }); return G; }
+  /* an access switch's management VLAN counts as a VLAN the L3 switch must route (its SVI is the switch's default gateway) */
+  var mg=[]; st.devices.forEach(function(d){ if(d.type!=='l2sw') return; var mv=String(d.cfg.mgmtVlan||'').trim(); if(!mv) return; uf.union('S|'+d.id+'|'+mv,'E|'+d.id+'|Vlan'+mv); mg.push(d.id+'|Vlan'+mv); });
   var G0=groupInfo(), svi=[];
   st.devices.forEach(function(d){ if(d.type!=='l3sw') return; VL.forEach(function(v){ var n='S|'+d.id+'|'+v; if(uf.p[n]===undefined) return; var g=G0[uf.find(n)]; if(g&&(g.E.length||g.ranges.length)) svi.push({d:d,v:v}); }); });
   svi.forEach(function(s){ uf.union('S|'+s.d.id+'|'+s.v,'E|'+s.d.id+'|Vlan'+s.v); });
-  var mg=[]; st.devices.forEach(function(d){ if(d.type!=='l2sw') return; var mv=String(d.cfg.mgmtVlan||'').trim(); if(!mv) return; uf.union('S|'+d.id+'|'+mv,'E|'+d.id+'|Vlan'+mv); mg.push(d.id+'|Vlan'+mv); });
   var G=groupInfo();
 
   /* --- segments --- */
@@ -278,6 +279,9 @@ function analyse(st){
       if(gn!==null&&gp!==null){ s.net=mk(gn,gp); s.gw=n2ip(gn); s.assumed=!!vi.assumed; }
       else if(vi.net&&parseCidr(vi.net)){ s.net=parseCidr(vi.net); }
       if(s.net&&gn!==null&&!usable(gn,s.net)) warn('VLAN '+s.vlan+': gateway '+vi.gw+' is not a usable address in '+s.net.key+'.'); }
+    if(s.kind==='vlan'&&!s.net){ var mmg=s.members.filter(function(m){ return m.kind==='mgmt'; }).map(function(m){ return parseCidr(String(m.d.cfg.mgmtIp||'')); }).filter(Boolean)[0];
+      if(mmg&&mmg.p<=30){ s.net=mk(mmg.ip,mmg.p); var gwc=s.net.netn+1; if(gwc===mmg.ipn) gwc=s.net.bcn-1; s.gw=n2ip(gwc); s.assumed=true;
+        warn('Management VLAN '+s.vlan+': no gateway typed, so '+s.gw+' (first usable) is used as the L3 switch\'s address and the switches\' default gateway. If the paper gives another gateway, type it in the VLAN '+s.vlan+' row of the addressing grid.'); } }
     if(!s.net){ var ips=[], ps=[]; s.members.forEach(function(m){ var g=given(m.key); if(g.ipn!==null) ips.push(g); if(g.p!==null) ps.push(g.p); });
       if(ips.length&&ps.length){ s.net=mk(ips[0].ipn,ps[0]); s.assumed=ips.every(function(g){return g.assumed;});
         if(uniq(ps).length>1) warn('Different prefixes typed on the same link ('+s.members.map(function(m){return m.d.name;}).join(', ')+').'); } } });

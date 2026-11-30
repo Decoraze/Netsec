@@ -119,7 +119,7 @@ function t3ios(C,d){ var st=C.st, S=st.secrets, KID=(/^\d{1,10}$/.test(String(st
   var tacIp=null, radIp=null;
   if(a.on||t.ssh.on||t.view.on||t.login.conLocal){ o.any=true; P.push('username '+S.user+' privilege 15 secret '+S.pass); }
   if(t.login.conLocal&&!(a.on||t.view.on)) con.push(' login local');
-  if(a.on||t.view.on) P.push('enable secret '+S.enable);
+  if(a.on||t.view.on||t.ssh.on||t.priv.on||t.login.conLocal) P.push('enable secret '+S.enable);
   if(t.ssh.on){ P.push((C.pt?'ip domain-name ':'ip domain name ')+S.domain,'crypto key generate rsa modulus 2048','ip ssh version 2'); if(/^\d+$/.test(String(t.ssh.retries||'').trim())) P.push('ip ssh authentication-retries '+String(t.ssh.retries).trim()); if(/^\d+$/.test(String(t.ssh.sshTimeout||'').trim())) P.push('ip ssh time-out '+String(t.ssh.sshTimeout).trim()); }
   if(t.login.pwEnc){ o.any=true; P.push('service password-encryption'); }
   if(a.on||t.view.on) P.push('aaa new-model');
@@ -164,6 +164,9 @@ function t3ios(C,d){ var st=C.st, S=st.secrets, KID=(/^\d{1,10}$/.test(String(st
       C.note(d.name,'ntp server '+ns+' without key, ntp source '+(inP||'-'),'An Internet time source does not have your key, so '+d.name+' syncs to it unauthenticated and still serves authenticated time (key '+KID+') to the devices behind it.'+(d.cfg.noNat?'':' ntp source sends from an inside address so NAT translates it.'));
       C.warn(d.name+': the NTP server '+ns+' is on the Internet. Check it answers: ping '+ns+(d.cfg.noNat?'':' source '+(inP||'<inside port>'))+', then show ntp associations. ntp authenticate is left out on purpose: with it, '+d.name+' refuses a server that does not have your key, and then nothing behind it syncs. Say so if the examiner asks.',d.name); }
     else { if(t.ntp.auth) P.push('ntp authentication-key '+KID+' md5 '+S.ntpKey,'ntp trusted-key '+KID,'ntp authenticate');
+    if(t.ntp.auth&&ns){ var sd=null; Object.keys(C.ip).forEach(function(k){ if(!sd&&C.ip[k]&&C.ip[k].ip===ns&&C.mem[k]) sd=C.mem[k].d; });
+      var sn=sd&&sd.cfg&&sd.cfg.t3?sd.cfg.t3.ntp:null;
+      if(sd&&sd!==d&&!isHost(sd)&&(!sn||sn.mode==='off'||!sn.auth)) C.warn(d.name+' authenticates its NTP server '+sd.name+' ('+ns+') with key '+KID+', but '+sd.name+' '+(!sn||sn.mode==='off'?'has no NTP set (tick NTP master or NTP client on it)':'has no key (tick "Authenticated" on its NTP)')+'. Without the same key on both, '+d.name+' never syncs.',d.name); }
     P.push('ntp server'+vk+' '+(ns||'<NTP_SERVER_IP>')+(t.ntp.auth?' key '+KID:'')); } if(!ns) C.warn('NTP client: no server IP. Set another device as NTP master, tick the NTP role on a server, or type the IP.',d.name); else o.flows.push({toIp:ns,proto:'udp',port:'ntp',what:'NTP'});
     o.ver.push('show ntp status','show ntp associations'); }
   if(con.length) P.push.apply(P,['line console 0'].concat(con,[' exit']));
@@ -172,6 +175,7 @@ function t3ios(C,d){ var st=C.st, S=st.secrets, KID=(/^\d{1,10}$/.test(String(st
     v.push(' exit'); P.push.apply(P,v); }
   if(t.view.on){ o.any=true; var q=o.part2; q.push('configure terminal','parser view '+t.view.name,' secret '+t.view.pass); String(t.view.cmds||'').split(/\n+/).forEach(function(c){ c=c.trim(); if(c) q.push(' commands exec include '+c); }); q.push(' exit');
     if(String(t.view.user||'').trim()) q.push('username '+t.view.user+' view '+t.view.name+' secret '+(t.view.userPass||S.pass));
+    if(String(t.view.user||'').trim()&&!P.some(function(l){return /^aaa authorization exec default/.test(l);})) P.push('aaa authorization exec default local'); /* without it a view user does not land in the view at login */
     if(t.view.superOn) q.push('parser view '+t.view.superName+' superview',' secret '+t.view.superPass,' view '+t.view.name,' exit');
     q.push('end'); o.ver.push('show parser view','enable view '+t.view.name); }
   return o; }

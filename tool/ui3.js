@@ -21,7 +21,7 @@ function bindGrid(){ var g=$('grid');
     else if(d.v){ var v=st.vlans[d.v]=st.vlans[d.v]||{}; v[d.f]=el.value.trim().replace(/^\//,''); delete v.assumed; }
     soft('grid'); });
   g.addEventListener('change',function(e){ var el=e.target, d=el.dataset;
-    if(el.tagName==='SELECT'&&d.v){ pushUndo(); (st.vlans[d.v]=st.vlans[d.v]||{}).mode=el.value; changed(); return; }
+    if(el.tagName==='SELECT'&&d.v){ pushUndo(); (st.vlans[d.v]=st.vlans[d.v]||{}).mode=el.value; delete st.vlans[d.v].byPc; changed(); return; }
     if(d.a&&d.f==='ip'&&/[a-z]/i.test(el.value)){ var pe0=el.closest('tr').querySelector('[data-f="p"]'), cur=st.addr[d.a]||{}, u=E.usableWord(el.value,cur.ip||(/^\d+\.\d+\.\d+\.\d+$/.test(el.placeholder)?el.placeholder:''),cur.p||(pe0?(pe0.value||pe0.placeholder):''));
       if(u&&!u.err){ var o0=st.addr[d.a]=st.addr[d.a]||{}; o0.ip=u.ip; o0.p=String(u.p); delete o0.assumed; el.value=u.ip; if(pe0) pe0.value=String(u.p); hint(u.which+' usable address of '+u.net+' = '+u.ip,true); soft('grid'); }
       else { el.value=cur.ip||''; hint(u?'Type the network with its prefix, then the word. Example: 192.168.30.80/29 last':'Not an address. Type an IP address, or a network and the word first or last. Example: 192.168.30.80/29 last'); }

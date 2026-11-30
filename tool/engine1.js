@@ -319,7 +319,10 @@ function analyse(st){
       setIp(m,n,'auto',rule+(s.assumed?' (assumed subnet)':'')); });
     if(!s.gw){ var gm=s.rm.filter(function(m){return C.ip[m.key]&&C.ip[m.key].ip;}); gm.sort(function(a,b){ var o={fw:0,l3sw:1,router:2}; return (o[a.d.type]-o[b.d.type])||nameSort(a.d,b.d); }); if(gm.length) s.gw=C.ip[gm[0].key].ip; }
   });
-  function hostMode(d,s){ var m=d.cfg.mode||'auto'; if(m!=='auto') return m; if(serverish(d)) return 'static'; if(Object.keys(st.addr||{}).some(function(k){ return k.indexOf(d.id+'|')===0&&String((st.addr[k]||{}).ip||'').trim(); })) return 'static'; /* a typed address = a static host, whatever its VLAN does */ if(s.kind==='vlan'){ var vi=st.vlans[s.vlan]||{}; return (vi.mode==='static')?'static':'dhcp'; } return 'static'; }
+  /* a VLAN made static by a PC's table row stops being static if that PC is later given a server role (Set 4: Web ticked after Apply) */
+  function vlanStatic(v){ var vi=st.vlans[v]||{}; if(vi.mode!=='static') return false; if(vi.byPc){ var pd=D[vi.byPc]; if(!pd||serverish(pd)) return false; } return true; }
+  C.vlanStatic=vlanStatic;
+  function hostMode(d,s){ var m=d.cfg.mode||'auto'; if(m!=='auto') return m; if(serverish(d)) return 'static'; if(Object.keys(st.addr||{}).some(function(k){ return k.indexOf(d.id+'|')===0&&String((st.addr[k]||{}).ip||'').trim(); })) return 'static'; /* a typed address = a static host, whatever its VLAN does */ if(s.kind==='vlan'){ return vlanStatic(s.vlan)?'static':'dhcp'; } return 'static'; }
   C.hostMode=hostMode;
   C.devIp=function(d){ // first resolved address of a device
     var best=null; Object.keys(C.ip).forEach(function(k){ if(k.split('|')[0]===d.id&&C.ip[k].ip&&!best) best=C.ip[k].ip; }); return best; };

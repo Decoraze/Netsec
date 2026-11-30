@@ -86,7 +86,7 @@ function dhcpPlan(C){ var st=C.st; C.dhcp={pools:{},helper:{},flows:[],server:nu
   if(devSrv.length>1) C.warn('More than one device is ticked as DHCP server. '+devSrv[0].name+' is used.');
   var missing=[];
   C.segs.forEach(function(s){ var vi=st.vlans[s.vlan]||{};
-    var need=(s.kind==='vlan'&&vi.mode!=='static'&&(s.ranges.length||s.hosts.some(function(m){return C.hostMode(m.d,s)==='dhcp';})))||(s.kind==='link'&&s.hosts.some(function(m){return C.hostMode(m.d,s)==='dhcp';}));
+    var need=(s.kind==='vlan'&&!C.vlanStatic(s.vlan)&&(s.ranges.length||s.hosts.some(function(m){return C.hostMode(m.d,s)==='dhcp';})))||(s.kind==='link'&&s.hosts.some(function(m){return C.hostMode(m.d,s)==='dhcp';}));
     if(!need) return; s.dhcp=true; if(!s.net) return;
     if(devSrv.length){ var sv=devSrv[0]; (C.dhcp.pools[sv.id]=C.dhcp.pools[sv.id]||[]).push(s); C.dhcp.server=sv.name;
       if(!s.rm.some(function(m){return m.d===sv;})) s.rm.forEach(function(m){ var fh=C.firstHops(sv.id,[m.d.id]), ip=fh.length?C.ip[fh[0].my.key]:null; if(ip&&ip.ip) C.dhcp.helper[m.key]={ip:ip.ip,why:'DHCP requests from '+(s.vlan?'VLAN '+s.vlan:s.net.key)+' are relayed to the DHCP server '+sv.name}; else C.warn(m.d.name+' cannot reach the DHCP server '+sv.name+'.',m.d.name); }); }

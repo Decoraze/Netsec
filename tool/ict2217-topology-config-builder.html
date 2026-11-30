@@ -1366,15 +1366,16 @@ function applyTable(st,text){ var rep=[], prev=null, C=analyse(st);
     if(d.type==='router'){ if(p==='GigabitEthernet0/0/0') return 'GigabitEthernet0/0'; if(p==='GigabitEthernet0/0/1'||p==='GigabitEthernet0/1/1') return 'GigabitEthernet0/1'; if(p==='GigabitEthernet0/0/2') return 'GigabitEthernet0/2'; }
     return p; }
   String(text||'').split(/\r?\n/).forEach(function(line){ var raw=line.trim(); if(!raw) return; if(/device/i.test(raw)&&/interface/i.test(raw)) return; if(/^[-|=+\s]+$/.test(raw)) return;
-    var s=raw.replace(/[–—]/g,'-').replace(/[()]/g,' ').replace(/\b(first|last)\s+usable(?:\s+(?:ip\s+)?address(?:es)?)?/ig,function(_,w){return ' '+w.toUpperCase()+'USABLE ';}).replace(/\buse\s+(?:an?\s+)?appropriate\s+ip(?:\s+address(?:es)?)?/ig,' SUITABLE ').replace(/\bappropriate(?:\s+ip(?:\s+address(?:es)?)?)?/ig,' SUITABLE ').replace(/refer(?:\s+to)?\s+appendix\s+a/ig,' APPX ').replace(/appendix\s+a/ig,' APPX ').replace(/suitable\s+(?:subnet\s+)?mask/ig,' SUITMASK ').replace(/suitable\s+ip(?:\s+address)?(?:\s*\/\s*mask)?/ig,' SUITABLE ').replace(/\bsuitable\b/ig,' SUITABLE ').replace(/[|,;\t]+/g,' ').replace(/(\d)\s+\/\s*(\d)/g,'$1 /$2');
+    var s=raw.replace(/[–—]/g,'-').replace(/[()]/g,' ').replace(/\b(first|last)\s+usable(?:\s+ip)?(?:\s+address(?:es)?)?\s+(?:of|in|from)\s+(?:the\s+)?(?:allocated\s+)?public\s+(?:ip\s+)?(?:address\s+)?block/ig,function(_,w){return ' '+w.toUpperCase()+'USABLE PUBBLOCK ';}).replace(/\b(first|last)\s+usable(?:\s+(?:ip\s+)?address(?:es)?)?/ig,function(_,w){return ' '+w.toUpperCase()+'USABLE ';}).replace(/\buse\s+(?:an?\s+)?appropriate\s+ip(?:\s+address(?:es)?)?/ig,' SUITABLE ').replace(/\bappropriate(?:\s+ip(?:\s+address(?:es)?)?)?/ig,' SUITABLE ').replace(/refer(?:\s+to)?\s+appendix\s+a/ig,' APPX ').replace(/appendix\s+a/ig,' APPX ').replace(/suitable\s+(?:subnet\s+)?mask/ig,' SUITMASK ').replace(/suitable\s+ip(?:\s+address)?(?:\s*\/\s*mask)?/ig,' SUITABLE ').replace(/\bsuitable\b/ig,' SUITABLE ').replace(/[|,;\t]+/g,' ').replace(/(\d)\s+\/\s*(\d)/g,'$1 /$2');
     var tok=s.split(/\s+/).filter(Boolean), dev=null, i=0, d=devByName(st,tok[0])||devByName(st,tok[0].replace(/\/$/,''));
     if(d){ dev=d; i=1; prev=d; } else if(tok.length>1&&devByName(st,tok[0]+' '+tok[1])){ dev=devByName(st,tok[0]+' '+tok[1]); i=2; prev=dev; } else dev=prev;
     if(!dev){ rep.push({line:raw,ok:false,msg:'no device with that name on the canvas'}); return; }
-    var port=null, rng=null, pfx=null, quads=[], mode=null, seenVal=false, pick=null;
+    var port=null, rng=null, pfx=null, quads=[], mode=null, seenVal=false, pick=null, pubB=false;
     for(;i<tok.length;i++){ var x=tok[i], m;
       if(x==='-'){ if(seenVal) quads.push(null); continue; }
       if(/^(FIRSTUSABLE|LASTUSABLE|first|last)$/.test(x)||/^(first|last)$/i.test(x)){ pick=/^f/i.test(x)?'first':'last'; seenVal=true; continue; }
       if(x==='SUITMASK'||/^mask$/i.test(x)){ continue; }
+      if(x==='PUBBLOCK'){ pubB=true; seenVal=true; continue; }
       if(x==='APPX'){ mode='appx'; seenVal=true; continue; } if(x==='SUITABLE'){ if(quads.length) continue; /* a Suitable after the address is the mask or gateway column */ mode='suit'; seenVal=true; continue; } if(/^dhcp$/i.test(x)){ mode='dhcp'; seenVal=true; continue; }
       if((m=x.match(/^\/(\d{1,2})$/))){ pfx=+m[1]; continue; }
       if(/^\d{1,2}$/.test(x)&&+x>=8&&+x<=32&&pfx===null&&seenVal){ pfx=+x; continue; }
@@ -1382,12 +1383,14 @@ function applyTable(st,text){ var rep=[], prev=null, C=analyse(st);
       if(/^nic$/i.test(x)) continue;
       if(/^[A-Za-z]/.test(x)&&/\d/.test(x)){ var pr=parseRange(x); if(pr&&!pr.bad){ if(pr.ports.length>1) rng=pr; else port=pr.ports[0]; continue; } } }
     if(port) port=ptMap(dev,port); if(rng){ rng={ports:rng.ports.map(function(p){return ptMap(dev,p);})}; }
+    if(pick&&pubB){ var pb=C.A&&C.A.pub; if(!pb){ rep.push({line:raw,ok:false,msg:'the public block is not known yet: set the rack (Appendix A) first'}); return; } quads.unshift(pick==='first'?pb.first:pb.last); if(pfx===null) pfx=pb.p; pick=null; }
     if(pick){ var un=(quads[0]&&pfx!==null&&pfx<=30)?mk(quads[0],pfx):null; if(!un){ rep.push({line:raw,ok:false,msg:'"'+pick+' usable" needs the network and prefix on the same line, for example 192.168.30.80/29 '+pick+' usable'}); return; } quads[0]=(pick==='first'?un.first:un.last); }
     var ip=null, gw=null, dns=null; if(mode){ gw=quads[0]||null; dns=quads[1]||null; } else { ip=quads[0]||null; gw=quads[1]||null; dns=quads[2]||null; }
     if(isHost(dev)||(isSwitch(dev)&&rng)){
       if(rng||port){ var ports=rng?rng.ports:[port], hit=null, hsw=null; (function(){ var first=isSwitch(dev)?[dev]:[]; if(isHost(dev)) st.cables.forEach(function(c){ var o=c.a.dev===dev.id?c.b.dev:(c.b.dev===dev.id?c.a.dev:null); var od=o&&st.devices.filter(function(x){return x.id===o;})[0]; if(od&&isSwitch(od)&&first.indexOf(od)<0) first.push(od); }); return first.concat(st.devices.filter(function(x){return first.indexOf(x)<0;})); })().forEach(function(swd){ (C.ranges[swd.id]||[]).forEach(function(r){ if(!hit&&ports.some(function(p){return r.set[p];})){ hit=r; hsw=swd; } }); });
         if(!hit){ rep.push({line:raw,ok:false,msg:'no switch has a port range for '+shortPort(ports[0])+(ports.length>1?'-'+portNum(ports[ports.length-1]):'')+' yet. Right-click the switch, add the range, then press Apply again'}); return; }
-        var v=st.vlans[hit.vlan]=st.vlans[hit.vlan]||{}; if(gw) v.gw=gw; if(pfx!==null) v.prefix=String(pfx); if(dns) v.dns=dns; v.mode=(mode==='dhcp'||!ip)?'dhcp':'static'; delete v.assumed; if(isHost(dev)&&ip&&mode!=='dhcp') st.addr[dev.id+'|NIC']={ip:ip,p:pfx!==null?String(pfx):''};
+        if(isSwitch(dev)&&!mode&&ip){ dns=gw; gw=ip; ip=null; } /* a switch port range has no address of its own: the address on its row is the VLAN gateway */
+        var v=st.vlans[hit.vlan]=st.vlans[hit.vlan]||{}; if(gw) v.gw=gw; if(pfx!==null) v.prefix=String(pfx); if(dns) v.dns=dns; if(isSwitch(dev)&&mode!=='dhcp'&&!ip){ if(!v.mode) v.mode='dhcp'; } else v.mode=(mode==='dhcp'||!ip)?'dhcp':'static'; delete v.assumed; if(isHost(dev)&&ip&&mode!=='dhcp') st.addr[dev.id+'|NIC']={ip:ip,p:pfx!==null?String(pfx):''};
         rep.push({line:raw,ok:true,msg:'VLAN '+hit.vlan+' on '+hsw.name+': '+(v.mode==='dhcp'?'DHCP':'static')+(v.gw?', gateway '+v.gw:'')+(v.prefix?' /'+v.prefix:'')+(v.dns?', DNS '+v.dns:'')}); return; }
       var key=dev.id+'|NIC', hm=C.mem[key], hv=(hm&&hm.seg.kind==='vlan')?(st.vlans[hm.seg.vlan]=st.vlans[hm.seg.vlan]||{}):null; if(hv){ if(gw) hv.gw=gw; if(pfx!==null) hv.prefix=String(pfx); if(dns) hv.dns=dns; if(gw||pfx!==null) delete hv.assumed; }
       if(mode==='suit'||mode==='appx'){ delete st.addr[key]; rep.push({line:raw,ok:true,msg:dev.name+': filled in automatically (suitable IP)'}); return; }

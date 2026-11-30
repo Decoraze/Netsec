@@ -146,9 +146,24 @@ function analyse(st){
   cabs.forEach(function(c){ C.nbr[c.a.dev].push({port:c.a.port,od:D[c.b.dev],oport:c.b.port,c:c,side:'a'}); C.nbr[c.b.dev].push({port:c.b.port,od:D[c.a.dev],oport:c.a.port,c:c,side:'b'}); });
   st.devices.forEach(function(d){ C.transit[d.id]=(d.type==='l2sw'&&C.nbr[d.id].some(function(n){return n.od.type==='router'||n.od.type==='fw';})&&(!(C.ranges[d.id]||[]).length||C.nbr[d.id].some(function(n){return n.od.type==='l3sw'&&!rangeOf(d,n.port);}))); });
 
+  /* --- router-on-a-stick: one router port carries several VLANs on subinterfaces (Lab 4b; 2016/17 practical layout) ---
+     On when the cable is set to Trunk, when a subinterface address is typed (G0/0/1.10), or by itself when an L2-only switch group
+     behind that router port holds two or more PC VLANs and the router port has no address of its own. */
+  C.roas={}; C.roasCable={};
+  cabs.forEach(function(c){ var a=D[c.a.dev], b=D[c.b.dev], r=null, s=null, rp, sp;
+    if(a.type==='router'&&b.type==='l2sw'){ r=a; rp=c.a.port; s=b; sp=c.b.port; } else if(b.type==='router'&&a.type==='l2sw'){ r=b; rp=c.b.port; s=a; sp=c.a.port; } else return;
+    var seen={}, q=[s.id], hasL3=false, vl=[]; seen[s.id]=1;
+    while(q.length){ var x=q.shift(); (C.ranges[x]||[]).forEach(function(g){ vl.push(g.vlan); }); C.nbr[x].forEach(function(n){ if(n.od.type==='l3sw') hasL3=true; else if(n.od.type==='l2sw'&&!seen[n.od.id]){ seen[n.od.id]=1; q.push(n.od.id); } }); }
+    vl=uniq(vl); var pre=r.id+'|'+rp+'.', typed=Object.keys(st.addr||{}).filter(function(k){ return k.indexOf(pre)===0&&/^\d{1,4}$/.test(k.slice(pre.length))&&String((st.addr[k]||{}).ip||'').trim(); }).map(function(k){ return k.slice(pre.length); });
+    var own=(st.addr||{})[r.id+'|'+rp], ownTyped=!!(own&&String(own.ip||'').trim()), mode=c.mode||'auto';
+    var on=(mode==='trunk')||typed.length>0||(mode==='auto'&&!hasL3&&vl.length>=2&&!ownTyped);
+    if(!on) return; var all=uniq(vl.concat(typed)).sort(function(x,y){return +x-+y;}); if(!all.length) return;
+    var ro={r:r,port:rp,sw:s,swPort:sp,vl:all}; C.roas[r.id+'|'+rp]=ro; C.roasCable[c.id]=ro; C.transit[s.id]=false; });
+
   /* --- end roles --- */
   function soleVlan(d){ var v=uniq((C.ranges[d.id]||[]).map(function(x){return x.vlan;})); return v.length===1?v[0]:null; }
   function endRole(d,port,od,c){ var cv=String(c.vlan||'').trim(), mode=c.mode||'auto';
+    var ro=C.roasCable[c.id]; if(ro){ if(d===ro.r) return {role:'l3',roas:ro}; if(d===ro.sw) return {role:'trunk',roas:ro}; }
     if(isHost(d)) return {role:'host'}; if(d.type==='isp') return {role:'isp'}; if(d.type==='router'||d.type==='fw') return {role:'l3'};
     var rg=rangeOf(d,port);
     if(mode==='trunk'&&isSwitch(od)) return {role:'trunk'};
@@ -166,7 +181,7 @@ function analyse(st){
   C.ends={}; st.devices.forEach(function(d){ C.ends[d.id]=[]; });
   var CE=[];  // per cable: [endA,endB]
   cabs.forEach(function(c){ var a=D[c.a.dev], b=D[c.b.dev], ra=endRole(a,c.a.port,b,c), rb=endRole(b,c.b.port,a,c);
-    var ea={d:a,port:c.a.port,role:ra.role,vlan:ra.vlan,rg:ra.rg||null,implicit:!!ra.implicit,c:c}, eb={d:b,port:c.b.port,role:rb.role,vlan:rb.vlan,rg:rb.rg||null,implicit:!!rb.implicit,c:c};
+    var ea={d:a,port:c.a.port,role:ra.role,vlan:ra.vlan,rg:ra.rg||null,implicit:!!ra.implicit,c:c,roas:ra.roas||null}, eb={d:b,port:c.b.port,role:rb.role,vlan:rb.vlan,rg:rb.rg||null,implicit:!!rb.implicit,c:c,roas:rb.roas||null};
     ea.o=eb; eb.o=ea; C.ends[a.id].push(ea); C.ends[b.id].push(eb); CE.push([ea,eb]); });
   C.CE=CE;
   function ekey(e){ return e.d.type==='isp' ? e.d.id+'|'+e.port : e.d.id+'|'+e.port; }
@@ -176,8 +191,10 @@ function analyse(st){
   var VS={'1':1};
   st.devices.forEach(function(d){ (C.ranges[d.id]||[]).forEach(function(x){ VS[x.vlan]=1; }); if(isSwitch(d)&&String(d.cfg.mgmtVlan||'').trim()) VS[String(d.cfg.mgmtVlan).trim()]=1; });
   CE.forEach(function(p){ p.forEach(function(e){ if(e.role==='access'&&e.vlan) VS[e.vlan]=1; }); });
+  Object.keys(C.roas).forEach(function(k){ C.roas[k].vl.forEach(function(v){ VS[v]=1; }); });
   var VL=Object.keys(VS), uf=new UF();
   CE.forEach(function(p){ var a=p[0], b=p[1], A=a.role, B=b.role;
+    if(a.roas||b.roas){ var ro=a.roas||b.roas; ro.vl.forEach(function(v){ uf.union('S|'+ro.sw.id+'|'+v,'E|'+ro.r.id+'|'+ro.port+'.'+v); }); return; } /* one subinterface per VLAN joins that VLAN */
     var sA=(A==='trunk'||A==='access'), sB=(B==='trunk'||B==='access');
     if(A==='trunk'&&B==='trunk'){ VL.forEach(function(v){ uf.union('S|'+a.d.id+'|'+v,'S|'+b.d.id+'|'+v); }); return; }
     if(sA&&sB){ var v=(A==='access')?a.vlan:b.vlan, v2=(B==='access')?b.vlan:a.vlan; uf.union('S|'+a.d.id+'|'+v,'S|'+b.d.id+'|'+v2);
@@ -203,9 +220,11 @@ function analyse(st){
   Object.keys(G).forEach(function(r){ var g=G[r]; if(!g.E.length&&!g.ranges.length) return;
     var s={id:'s'+C.segs.length,members:[],sws:g.S,ranges:g.ranges,vlan:null,kind:'link',net:null,gw:null,hsrp:false,virt:null};
     g.E.forEach(function(k){ var t=k.split('|'), d=D[t[0]]; if(!d) return; var port=t.slice(1).join('|'), kind;
+      var sm=/^(.+)\.(\d{1,4})$/.exec(port), isSub=!!(sm&&C.roas[d.id+'|'+sm[1]]);
       if(/^Vlan\d+$/.test(port)&&isSwitch(d)) kind=(d.type==='l3sw')?'svi':'mgmt';
+      else if(isSub) kind='l3';
       else { var e=endByKey[k]; if(!e) return; kind=(e.role==='l3')?'l3':(e.role==='routed')?'routed':(e.role==='isp')?'isp':'host'; }
-      var m={key:k,d:d,port:port,kind:kind,seg:s}; s.members.push(m); C.segOf[k]=s; C.mem[k]=m; });
+      var m={key:k,d:d,port:port,kind:kind,seg:s}; if(isSub) m.sub={parent:sm[1],vlan:sm[2]}; s.members.push(m); C.segOf[k]=s; C.mem[k]=m; });
     var rank={l3:0,routed:1,svi:2,mgmt:3,host:4,isp:5};
     s.members.sort(function(a,b){ return (rank[a.kind]-rank[b.kind])||nameSort(a.d,b.d)||portSort(a.port,b.port); });
     var vcount={}; g.ranges.forEach(function(x){ vcount[x.x.vlan]=(vcount[x.x.vlan]||0)+2; }); s.members.forEach(function(m){ if(m.kind==='svi'||m.kind==='mgmt'){ var v=m.port.replace('Vlan',''); vcount[v]=(vcount[v]||0)+1; } });
@@ -250,9 +269,10 @@ function analyse(st){
         if(uniq(ps).length>1) warn('Different prefixes typed on the same link ('+s.members.map(function(m){return m.d.name;}).join(', ')+').'); } } });
   // WAN
   var wans=C.segs.filter(function(s){return s.kind==='wan';});
+  var firstEdgeWan=wans.filter(function(s){return s.rm[0];})[0];
   wans.forEach(function(s,i){ var em=s.rm[0], ips=[], ps=[]; s.members.forEach(function(m){ var g=given(m.key); if(g.ipn!==null) ips.push(g); if(g.p!==null) ps.push(g.p); });
     if(ips.length&&ps.length){ s.net=mk(ips[0].ipn,ps[0]); }
-    else if(i===0&&C.A.ok&&em){ s.net=mk(C.A.edge,C.A.edgeP); s.appx=true; }
+    else if(s===firstEdgeWan&&C.A.ok&&em){ s.net=mk(C.A.edge,C.A.edgeP); s.appx=true; }
     else if(em) warn('The link from '+em.d.name+' to the ISP has no address. Type it in the addressing grid or set Appendix A.',em.d.name); });
   C.edges=uniq(wans.reduce(function(a,s){ return a.concat(s.rm.map(function(m){return m.d.id;})); },[])).map(function(id){return D[id];});
   C.hasIsp=wans.length>0&&C.edges.length>0;
@@ -299,7 +319,7 @@ function analyse(st){
       setIp(m,n,'auto',rule+(s.assumed?' (assumed subnet)':'')); });
     if(!s.gw){ var gm=s.rm.filter(function(m){return C.ip[m.key]&&C.ip[m.key].ip;}); gm.sort(function(a,b){ var o={fw:0,l3sw:1,router:2}; return (o[a.d.type]-o[b.d.type])||nameSort(a.d,b.d); }); if(gm.length) s.gw=C.ip[gm[0].key].ip; }
   });
-  function hostMode(d,s){ var m=d.cfg.mode||'auto'; if(m!=='auto') return m; if(serverish(d)) return 'static'; if(s.kind==='vlan'){ var vi=st.vlans[s.vlan]||{}; return (vi.mode==='static')?'static':'dhcp'; } return 'static'; }
+  function hostMode(d,s){ var m=d.cfg.mode||'auto'; if(m!=='auto') return m; if(serverish(d)) return 'static'; if(Object.keys(st.addr||{}).some(function(k){ return k.indexOf(d.id+'|')===0&&String((st.addr[k]||{}).ip||'').trim(); })) return 'static'; /* a typed address = a static host, whatever its VLAN does */ if(s.kind==='vlan'){ var vi=st.vlans[s.vlan]||{}; return (vi.mode==='static')?'static':'dhcp'; } return 'static'; }
   C.hostMode=hostMode;
   C.devIp=function(d){ // first resolved address of a device
     var best=null; Object.keys(C.ip).forEach(function(k){ if(k.split('|')[0]===d.id&&C.ip[k].ip&&!best) best=C.ip[k].ip; }); return best; };

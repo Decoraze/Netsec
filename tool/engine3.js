@@ -32,8 +32,10 @@ function generate(C){
   /* cable components: a web server on a separate question's devices must not leak into this question's NAT or firewall lists (Set 4 run, 30 Nov) */
   var compOf={}; (function(){ var adj={}; st.cables.forEach(function(c){ (adj[c.a.dev]=adj[c.a.dev]||[]).push(c.b.dev); (adj[c.b.dev]=adj[c.b.dev]||[]).push(c.a.dev); }); var n=0; st.devices.forEach(function(d){ if(compOf[d.id]!=null) return; n++; var q=[d.id]; compOf[d.id]=n; while(q.length){ var x=q.shift(); (adj[x]||[]).forEach(function(y){ if(compOf[y]==null){ compOf[y]=n; q.push(y); } }); } }); })();
   var sameComp=function(a,b){ return a&&b&&compOf[a.id]===compOf[b.id]; };
-  var webs=st.devices.filter(function(d){ return isHost(d)&&d.cfg.roles.web; }).map(function(d){ return {d:d,ip:C.devIp(d),pub:d.cfg.webPublic!==false&&C.edges.some(function(e){return sameComp(e,d);})}; });
-  var pubWebs=webs.filter(function(w){return w.pub&&w.ip;});
+  var webs=st.devices.filter(function(d){ return isHost(d)&&d.cfg.roles.web; }).map(function(d){ return {d:d,ip:C.devIp(d),pub:d.cfg.webPublic!==false,reach:C.edges.some(function(e){return sameComp(e,d);})}; });
+  var pubWebs=webs.filter(function(w){return w.pub&&w.ip&&w.reach;}); /* for the edge: NAT, EDGE-IN */
+  /* the address outsiders use for a web server: its own if it is already public (or No NAT), else the static NAT address */
+  C.webOut=function(w){ var n=ip2n(w.ip), pb=C.A.pub, nn=C.edges.some(function(e){return e.cfg&&e.cfg.noNat&&sameComp(e,w.d);}); if(nn||(pb&&n!==null&&n>=pb.netn&&n<=pb.bcn)) return w.ip; return C.A.stat||null; };
 
   /* ---- firewall policy: which flows need a permit ---- */
   var FX={}; st.devices.forEach(function(F){ if(F.type==='fw') FX[F.id]={acl:{},order:[],same:null}; });
@@ -50,7 +52,7 @@ function generate(C){
       else notes.push(h.d.name+': '+zi.name+' → '+zo.name+' allowed (higher to lower)'); });
     C.flows.push({what:what,from:startDev.name,to:dstIp,ok:tr.ok,why:tr.why,tr:tr,notes:notes,src:srcIp}); }
   function srcIpFor(d,dstIp){ var dn=ip2n(dstIp); if(C.rt[d.id]&&C.rt[d.id].conn.length){ var l=C.lookup(d.id,dn); return l&&C.ip[l.my.key]?C.ip[l.my.key].ip:null; } var g=C.gwOf(d); return g&&C.ip[g.key]?C.ip[g.key].ip:null; }
-  st.devices.forEach(function(F){ if(F.type!=='fw') return; pubWebs.forEach(function(w){ var l=C.lookup(F.id,ip2n(w.ip)); if(!l||!l.my) return; var zo=zk(F,l.my.key); if(!zo) return;
+  st.devices.forEach(function(F){ if(F.type!=='fw') return; webs.filter(function(w){return w.pub&&w.ip&&sameComp(w.d,F);}).forEach(function(w){ var l=C.lookup(F.id,ip2n(w.ip)); if(!l||!l.my) return; var zo=zk(F,l.my.key); if(!zo) return;
       C.zlist(F).forEach(function(zi){ if(zi.cls!=='outside'||zi.level>=zo.level) return; var why='Outside users must reach the web server '+w.d.name+'. '+zi.name+' (level '+zi.level+') to '+zo.name+' (level '+zo.level+') is dropped unless an ACL permits it. The ACL uses the real (private) server IP';
         addAcl(F,zi,'permit tcp any host '+w.ip+' eq www',why); if(F.cfg.https) addAcl(F,zi,'permit tcp any host '+w.ip+' eq https',why); }); }); });
 
@@ -210,12 +212,13 @@ function generate(C){
         A(K,' deny ip any any'); A(K,' exit'); K.ver.push('show access-lists'); } }
     var wanM=mem.filter(function(m){return m.seg.kind==='wan';})[0], wanIp=wanM?ipS(wanM.key):null, tgt=(cfg.patIf&&wanIp)?('host '+wanIp.ip):(pubNet?pubNet.net+' '+pubNet.wc:null);
     if(cfg.edgeIn&&isEdge){ A(K,'ip access-list extended EDGE-IN'); if(cfg.bogonIn) bogon.forEach(function(l){A(K,l);});
-      if(pubWebs.length&&A0.stat) A(K,' permit tcp any host '+A0.stat+' eq www'); if(tgt){ A(K,' permit tcp any '+tgt+' established'); A(K,' permit udp any eq domain '+tgt); A(K,' permit icmp any '+tgt+' echo-reply'); }
+      uniq(pubWebs.map(function(w){return C.webOut(w);}).filter(Boolean)).forEach(function(wa){ A(K,' permit tcp any host '+wa+' eq www'); }); if(tgt){ A(K,' permit tcp any '+tgt+' established'); A(K,' permit udp any eq domain '+tgt); A(K,' permit icmp any '+tgt+' echo-reply'); }
       if(t3) t3.flows.forEach(function(f){ var l=C.lookup(d.id,ip2n(f.toIp)); if(l&&(l.isp||(l.connected&&l.seg.kind==='wan'))) A(K,' permit '+f.proto+' host '+f.toIp+' eq '+f.port+' any','EDGE-IN would drop the '+f.what+' replies from '+f.toIp+', so they are permitted'); });
       A(K,' deny ip any any'); A(K,' exit'); K.ver.push('show access-lists'); if(!tgt) C.warn('EDGE-IN needs the public address block from Appendix A.',d.name); }
     else if(cfg.bogonIn&&isEdge){ A(K,'ip access-list extended EDGE-ANTISPOOF'); bogon.forEach(function(l){A(K,l);}); A(K,' 60 permit ip any any'); A(K,' exit'); K.ver.push('show access-lists'); }
     if(t3) t3.pre.forEach(function(l){A(K,l);});
-    mem.forEach(function(m){ var x=ipS(m.key), wan=m.seg.kind==='wan'; A(K,'interface '+m.port);
+    Object.keys(C.roas||{}).forEach(function(k){ var ro=C.roas[k]; if(ro.r!==d) return; A(K,'interface '+ro.port,'Router-on-a-stick: this port carries VLAN '+ro.vl.join(', ')+' to '+ro.sw.name+' on subinterfaces. The physical port has no address, but it must be up'); A(K,' no ip address'); A(K,' no shutdown'); A(K,' exit'); });
+    mem.forEach(function(m){ var x=ipS(m.key), wan=m.seg.kind==='wan'; A(K,'interface '+m.port); if(m.sub) A(K,' encapsulation dot1Q '+m.sub.vlan,'The subinterface answers for VLAN '+m.sub.vlan+'. This line must come before the IP address');
       t3merge(K,t3,m.port,[],x?' ip address '+x.ip+' '+x.mask:null).forEach(function(l){A(K,l);});
       if(isEdge&&!cfg.noNat&&!vrfPort(d,m.port)) A(K,wan?' ip nat outside':' ip nat inside');
       if(vrfPort(d,m.port)){}
@@ -227,6 +230,8 @@ function generate(C){
     t3rest(K,t3);
     dhcpPools(K,d);
     if(isEdge&&!cfg.noNat&&pubNet){ var inPub=[]; st.devices.forEach(function(x){ Object.keys(C.mem).forEach(function(k){ var mm=C.mem[k]; if(mm.d!==x) return; var ip=C.ip[k]&&C.ip[k].ip, n=ip?ip2n(ip):null; if(n!==null&&n>=pubNet.netn&&n<=pubNet.bcn&&mm.seg.kind!=='wan') inPub.push(x.name+' '+ip); }); }); if(inPub.length) C.warn(d.name+': inside addresses are in the public block ('+inPub.slice(0,3).join(', ')+'). Those subnets are left out of NAT-INSIDE and the pool, and are routed as they are. Tick "No NAT" only if the paper says "without the use of NAT".',d.name); }
+    if(isEdge&&cfg.patIf&&!cfg.noNat&&!C.pt) C.warn(d.name+': PAT on the ISP interface address is accepted, but on the SSNL racks the ISP only carries the public block to the Internet (seen on rack 1D, 30 Nov). Inside hosts then reach the ISP but not 8.8.8.8. Use it only if the paper asks for it; otherwise leave it unticked so the public pool is used.',d.name);
+    if(isEdge&&cfg.noNat&&pubNet) pubWebs.forEach(function(w){ if(!inPubN(ip2n(w.ip))) C.warn(d.name+' has No NAT ticked, but the web server '+w.d.name+' ('+w.ip+') has a private address, so nobody outside can reach it. Give it an address from the public block '+pubNet.key+': type '+pubNet.last+'/'+pubNet.p+' in its address box (the firewall or router port in front of it then takes '+pubNet.first+').',d.name); });
     if(isEdge&&cfg.noNat) C.note(K.name,'no ip nat lines','"No NAT" is ticked: inside hosts use public addresses, routed by '+K.name+' (the ISP routes the public block to it)');
     if(isEdge&&!cfg.noNat){ var wm=mem.filter(function(m){return m.seg.kind==='wan';})[0];
       var ins=insideFor(d); if(ins.length){ A(K,'ip access-list standard NAT-INSIDE'); ins.filter(function(s){ return pubSegs.indexOf(s)<0; }).forEach(function(s){ A(K,' permit '+s.net.net+' '+s.net.wc); }); A(K,' exit');
@@ -245,6 +250,7 @@ function generate(C){
     function zoneForIp(ip){ var l=C.lookup(F.id,ip2n(ip)); return l&&l.my?zk(F,l.my.key):null; }
     A(K,'enable'); A(K,'configure terminal'); A(K,'hostname '+F.name);
     if(!pt&&zl.some(function(z){return z.name==='inside';})) AA(K,['interface Vlan1',' no nameif',' no security-level',' no ip address',' exit'],'After a reset the FPR1010 keeps "nameif inside" on Vlan1. It must be cleared before a physical port can be named inside');
+    if(!pt&&zl.some(function(z){return z.name==='outside'&&z.port!=='Ethernet1/1';})) AA(K,['interface Ethernet1/1',' no nameif',' no security-level',' no ip address',' exit'],'After a reset the FPR1010 keeps "nameif outside" and a DHCP address on Ethernet1/1. This paper puts outside on another port, and a name can sit on one interface only, so the old one is cleared first');
     if(!pt) A(K,'clear configure nat','A factory-default FPR1010 has "nat (any,outside) dynamic interface". With it, outside users cannot reach a server behind the firewall. This clears it; it does nothing if the rule is not there');
     zl.forEach(function(z){ var ip=ipS(z.m.key); A(K,'interface '+z.port); if(!pt) A(K,' no switchport'); A(K,' nameif '+z.name); A(K,' security-level '+z.level); if(ip) A(K,' ip address '+ip.ip+' '+ip.mask); A(K,' no shutdown'); A(K,' exit'); });
     if(x.same) A(K,'same-security-traffic permit inter-interface',x.same.charAt(0).toUpperCase()+x.same.slice(1)+'. That is dropped unless this command is set'); else if(cfg.sameSec) A(K,'same-security-traffic permit inter-interface');

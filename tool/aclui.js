@@ -5,9 +5,9 @@ const {chromium}=require('playwright'); let fails=0; const ok=(c,m)=>{ if(!c){fa
  await page.evaluate(()=>window.scrollTo(0,0)); let p=await pos('R2'); await page.mouse.click(p.x,p.y,{button:'right'}); await page.waitForTimeout(100);
  await page.click('#panel details[data-k="acl"] summary'); await page.click('#panel [data-act="addAcl"]'); await page.waitForTimeout(100);
  await page.keyboard.type('WEB-ONLY'); await page.click('#panel textarea[data-p="D.cfg.acls.0.rules"]'); await page.keyboard.type('permit tcp 192.168.10.0/24 192.168.50.202 80\ndeny ip any any'); 
- await page.selectOption('#panel [data-p="D.cfg.acls.0.port"]','GigabitEthernet0/1/1'); await page.waitForTimeout(400);
+ await page.selectOption('#panel [data-p="D.cfg.acls.0.port"]','GigabitEthernet0/0/1'); await page.waitForTimeout(400);
  const L=await page.evaluate(()=>window.TOOL.result.configs.find(c=>c.name==='R2').lines);
- ok(L.join('|').includes('ip access-list extended WEB-ONLY| permit tcp 192.168.10.0 0.0.0.255 host 192.168.50.202 eq 80| deny ip any any| exit|interface GigabitEthernet0/1/1| ip access-group WEB-ONLY in'),'ACL via the page: '+L.filter(l=>/WEB-ONLY|permit tcp 192|deny ip any any$/.test(l)).join(' ; '));
+ ok(L.join('|').includes('ip access-list extended WEB-ONLY| permit tcp 192.168.10.0 0.0.0.255 host 192.168.50.202 eq 80| deny ip any any| exit|interface GigabitEthernet0/0/1| ip access-group WEB-ONLY in'),'ACL via the page: '+L.filter(l=>/WEB-ONLY|permit tcp 192|deny ip any any$/.test(l)).join(' ; '));
  ok(await page.isVisible('#optSave')&&!(await page.isChecked('#optSave')),'save option present and off');
  await page.screenshot({path:'shots/acl.png'});
  ok(errs.length===0,'errors '+errs.join('|')); await br.close(); console.log(fails?fails+' FAILED':'aclui: all ok'); })();

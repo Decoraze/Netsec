@@ -71,7 +71,8 @@ function zones(C){ var st=C.st; C.zone={};
     ['outside','dmz','inside'].forEach(function(cls){ list.filter(function(z){return z.cls===cls;}).forEach(function(z){
       if(cls==='outside'){ z.name=take('outside'); z.level=0; }
       else if(cls==='inside'){ z.name=take('inside'); z.level=100; }
-      else { var want=(z.web||(!anyWeb&&firstDmz))?'dmz':String(z.hostN||'dmz').toLowerCase().replace(/[^a-z0-9]/g,'').replace(/^(\d)/,'z$1'); firstDmz=false; z.name=take(want||'dmz'); z.level=50; } }); });
+      else { /* names must not move when the next question is added: the ASA refuses a name that another port still holds. The web server's zone is dmz; any other level-50 zone is named after its host */
+        var want=z.web?'dmz':String(z.hostN||'dmz').toLowerCase().replace(/[^a-z0-9]/g,'').replace(/^(\d)/,'z$1'); firstDmz=false; z.name=take(want||'dmz'); z.level=50; } }); });
     list.forEach(function(z){ z.auto={name:z.name,level:z.level}; var o=(F.cfg.zones||{})[z.port]||{}; if(String(o.name||'').trim()) z.name=String(o.name).trim(); if(String(o.level==null?'':o.level).trim()!==''&&!isNaN(+o.level)) z.level=+o.level; if(z.name==='outside'||z.level===0) z.cls='outside'; else if(z.cls==='outside') z.cls=(z.level>=100?'inside':'dmz'); Z[z.m.key]=z; });
     var nm={}; list.forEach(function(z){ if(nm[z.name]) C.warn('Two zones on '+F.name+' are both named "'+z.name+'".',F.name); nm[z.name]=1; });
     F._zl=null; C.zone[F.id+'#list']=list; });
@@ -169,8 +170,9 @@ function t3ios(C,d){ var st=C.st, S=st.secrets, t=d.cfg.t3, a=t.aaa, o={pre:[],i
 function weakRun(pw){ pw=String(pw||''); for(var i=0;i+2<pw.length;i++){ var x=pw.charCodeAt(i), y=pw.charCodeAt(i+1), z=pw.charCodeAt(i+2); if((y-x===1&&z-y===1)||(y-x===-1&&z-y===-1)||(x===y&&y===z)) return true; } return false; }
 function t3asa(C,d,zoneFor){ var st=C.st, S=st.secrets, t=d.cfg.t3, a=t.aaa, P=[], ver=[], any=false;
   function zn(ip){ var z=zoneFor(ip); return z?z.name:'<NAMEIF>'; }
-  if(t.ssh.on||a.on){ any=true; P.push('username '+S.user+' password '+S.pass+' privilege 15'); }
-  if((t.ssh.on||a.on)&&!C.pt&&weakRun(S.pass)) C.warn(d.name+': the lab firewall refuses the password "'+S.pass+'" because it has 3 characters in a row that repeat or count up or down (like 123, cba, aaa). Seen on rack 1D, 29 Nov. Change the password in "Names and secrets", for example Cisco135.',d.name);
+  var fwPass=S.pass, swapped=false; if(!C.pt&&S.pass===SECRETS.pass&&weakRun(S.pass)){ fwPass='Cisco135'; swapped=true; } /* the untouched default is refused by the lab firewall: use the form it accepted on rack 1D */
+  if(t.ssh.on||a.on){ any=true; P.push('username '+S.user+' password '+fwPass+' privilege 15'); if(swapped) C.note(d.name,'username '+S.user+' password Cisco135','The default password Cisco123 is refused by the lab firewall (3 characters counting up), so the firewall gets Cisco135. The routers and switches keep Cisco123. If the paper gives a password, type it in "Names and secrets"'); }
+  if((t.ssh.on||a.on)&&!C.pt&&!swapped&&weakRun(S.pass)) C.warn(d.name+': the lab firewall refuses the password "'+S.pass+'" because it has 3 characters in a row that repeat or count up or down (like 123, cba, aaa). Seen on rack 1D, 29 Nov. Change the password in "Names and secrets", for example Cisco135.',d.name);
   if(t.ssh.on){ P.push('domain-name '+S.domain,'crypto key generate rsa modulus 2048'); }
   var grp=null;
   if(a.on){ var role=(a.srv==='rad')?'radius':'tacacs', ip=srvIp(C,d,role,role==='radius'?a.radIp:a.tacIp); grp=(role==='radius')?'RADGRP':'TACGRP';

@@ -25,6 +25,9 @@ Three timed runs from an empty canvas, then a mop-up of features not yet run on 
 | NTP against the ISP link address 172.17.9.18 | ISP does not serve NTP (reach 0, stratum 16) |
 | NTP against an Internet server: `ntp source GigabitEthernet0/0/1` + `ntp server 216.239.35.0`, through NAT, no `ntp authenticate` | synced: `*~216.239.35.0 .GOOG. st 1` (SEEN). The tool's form for an edge router is proven. |
 | PAT on the ISP interface (`ip nat inside source list NAT-INSIDE interface GigabitEthernet0/0/0 overload`) | accepted; ping to the ISP from the inside port 5/5; table shows 10.4.4.1 as 172.17.9.17 (SEEN) |
+| NTP with authentication, FW1 from R2 (`ntp authentication-key 1 md5`, `ntp trusted-key 1`, `ntp authenticate`, `ntp server 10.4.4.1 key 1 source outside`) | all four lines accepted; `Clock is synchronized, stratum 3, reference is 10.4.4.1` at 17:20 (SEEN). The `*` on the association line lags: the ASA first steps its clock (2.58 s here) and restarts counting. |
+| PAT on the ISP interface: Internet reach | none. R2 lost NTP (reach 0) while on interface PAT and synced again within a minute of going back to the public pool: the ISP carries only the public block to the Internet. |
+| ASA `nameif outside` on a second port | refused: `ERROR: Name "outside" has been assigned to interface Ethernet1/1` (SEEN). After `interface Ethernet1/1` / `no nameif` / `no security-level` / `no ip address`, `nameif outside` on Ethernet1/8 is accepted (SEEN). The tool now writes that block when outside is not on E1/1. Set 1 (outside on E1/8) only worked because FW1's block was pasted more than once. |
 Not run: RADIUS, ASA scan shun, routed link between two L3 switches.
 
 ## Mistakes at the rack (useful for Wednesday)
@@ -45,6 +48,10 @@ Not run: RADIUS, ASA scan shun, routed link between two L3 switches.
 - Test steps: ISP ping expected to fail with EDGE-IN; no-NAT papers test from the public-addressed PC, no NAT-translation row, ISP2 wording; step 1 names the VLAN each PC port must show.
 - Table box: "Suitable Mask", "Suitable IP / Mask", "Last usable IP of the public block", PC row gateway into its VLAN, switch range rows set the gateway and keep the VLAN on DHCP.
 - Hints: replug a silent link; live-USB read errors; static host = the PC's own IP.
+- Firewall: clears the lab default `nameif outside` on Ethernet1/1 when the paper puts outside on another port (found by Jin Yong's PY8 check, proven on FW1).
+- No NAT: warning when the web server is private; Assume gives the web server's link the public block (firewall first usable, server last usable); browse address in the tests is the server's own public address.
+- Proof table: for each ticked defence, the Kali attack, the Wireshark filter and what the device then shows; rows for auto-recovery, NTP, SPAN, double tagging, unused ports, ARP rate limit, smurf, spoofed sources from the Internet.
+- Checks: PAT on the ISP interface warns that it does not reach the Internet on these racks.
 
 ## Reviews
 - Other session's PY1-PY10 report (rack 1C rules): real faults fixed (see NAT, test steps, table box above). "No ping 8.8.8.8 on R2/FW1" is that rack's rule, not a fault on 1D.

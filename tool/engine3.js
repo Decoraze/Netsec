@@ -115,6 +115,7 @@ function generate(C){
     if(daiV.length){ A(K,'ip arp inspection vlan '+daiV.join(',')); K.ver.push('show ip arp inspection vlan '+daiV.join(',')); }
     var sh=(cfg.staticHosts||[]).filter(function(h){return ip2n(h.ip)!==null&&String(h.mac||'').trim();});
     var shD=sh.filter(function(h){return daiV.indexOf(String(h.vlan))>=0;});
+    sh.forEach(function(h){ Object.keys(st.vlans||{}).forEach(function(v){ var g=String((st.vlans[v]||{}).gw||'').trim(); if(g&&g===String(h.ip).trim()) C.warn('Static host '+h.ip+' is the gateway of VLAN '+v+'. Type the PC\'s own address here (e.g. PC-A), not its gateway, or the switch will drop the PC\'s ARP.',d.name); }); });
     if(shD.length){ A(K,'arp access-list STATIC-HOSTS'); shD.forEach(function(h){ A(K,' permit ip host '+h.ip+' mac host '+h.mac); }); A(K,' exit'); uniq(shD.map(function(h){return String(h.vlan);})).forEach(function(v){ A(K,'ip arp inspection filter STATIC-HOSTS vlan '+v); }); }
     sh.forEach(function(h){ var rg=h.port?rangeOfPort(rs,expandPort(h.port)):null; if(rg&&(rg.r.d.ipsg||rg.r.d.ipsgm)) A(K,'ip source binding '+h.mac+' vlan '+rg.vlan+' '+h.ip+' interface '+expandPort(h.port)); });
     var err=String(cfg.errSec||'').trim();

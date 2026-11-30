@@ -79,7 +79,7 @@ function zones(C){ var st=C.st; C.zone={};
 }
 
 /* ================= DHCP ================= */
-function dhcpPlan(C){ var st=C.st; C.dhcp={pools:{},helper:{},flows:[],server:null};
+function dhcpPlan(C){ var st=C.st; C.dhcp={pools:{},helper:{},flows:[],server:null,hostSegs:[]};
   var hostSrv=C.roleIp('dhcp'), devSrv=st.devices.filter(function(d){return (d.type==='router'||d.type==='l3sw')&&d.cfg.dhcpServer;});
   if(devSrv.length&&hostSrv.length) C.warn('Both '+devSrv[0].name+' and '+hostSrv[0].d.name+' are marked as DHCP servers. '+devSrv[0].name+' is used.');
   if(devSrv.length>1) C.warn('More than one device is ticked as DHCP server. '+devSrv[0].name+' is used.');
@@ -89,7 +89,7 @@ function dhcpPlan(C){ var st=C.st; C.dhcp={pools:{},helper:{},flows:[],server:nu
     if(!need) return; s.dhcp=true; if(!s.net) return;
     if(devSrv.length){ var sv=devSrv[0]; (C.dhcp.pools[sv.id]=C.dhcp.pools[sv.id]||[]).push(s); C.dhcp.server=sv.name;
       if(!s.rm.some(function(m){return m.d===sv;})) s.rm.forEach(function(m){ var fh=C.firstHops(sv.id,[m.d.id]), ip=fh.length?C.ip[fh[0].my.key]:null; if(ip&&ip.ip) C.dhcp.helper[m.key]={ip:ip.ip,why:'DHCP requests from '+(s.vlan?'VLAN '+s.vlan:s.net.key)+' are relayed to the DHCP server '+sv.name}; else C.warn(m.d.name+' cannot reach the DHCP server '+sv.name+'.',m.d.name); }); }
-    else if(hostSrv.length){ var h=hostSrv[0]; C.dhcp.server=h.d.name; if(!h.ip){ C.warn('The DHCP server '+h.d.name+' has no IP address yet.',h.d.name); return; }
+    else if(hostSrv.length){ var h=hostSrv[0]; C.dhcp.server=h.d.name; C.dhcp.hostSegs.push(s); if(!h.ip){ C.warn('The DHCP server '+h.d.name+' has no IP address yet.',h.d.name); return; }
       if(!s.hosts.some(function(m){return m.d===h.d;})) s.rm.forEach(function(m){ C.dhcp.helper[m.key]={ip:h.ip,why:'DHCP requests from '+(s.vlan?'VLAN '+s.vlan:s.net.key)+' are relayed to the DHCP server '+h.d.name};
         var mi=C.ip[m.key]; if(mi&&mi.ip) C.dhcp.flows.push({from:m.d,srcIp:mi.ip,toIp:h.ip,proto:'udp',port:'bootps',what:'DHCP relay from '+m.d.name+' to '+h.d.name}); }); }
     else missing.push(s.vlan?'VLAN '+s.vlan:s.net.key); });

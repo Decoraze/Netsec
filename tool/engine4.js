@@ -34,7 +34,8 @@ function checks(C){ var st=C.st, P=[];
 function gridRows(C){ var st=C.st, rows=[];
   C.segs.forEach(function(s){ var title;
     if(s.kind==='vlan') title='VLAN '+s.vlan+(s.net?' · '+s.net.key:''); else if(s.kind==='wan') title='ISP link (Appendix A)'+(s.net?' · '+s.net.key:''); else title=(s.members.length>2?'Shared segment ':'Link ')+uniq(s.members.map(function(m){return m.d.name;})).join(' – ')+(s.net?' · '+s.net.key:'');
-    rows.push({t:'head',title:title,seg:s.id,unres:!s.net});
+    var outsideOnly=s.members.every(function(m){return m.d.type==='isp'||m.d.type==='attacker';}); if(outsideOnly) title='Outside the rack (Internet / campus Wi-Fi): no address needed';
+    rows.push({t:'head',title:title,seg:s.id,unres:!s.net&&!outsideOnly});
     if(s.kind==='vlan'){ var vi=st.vlans[s.vlan]||{}; rows.push({t:'vlan',vlan:s.vlan,dev:'PC ports',iface:s.ranges.length?s.ranges.map(function(x){return C.D[x.dev].name+' '+rlabel(x.x.pr.parts);}).join(', '):'(hosts)',ip:'DHCP',mode:vi.mode||'dhcp',prefix:vi.prefix||'',gw:vi.gw||'',dns:vi.dns||'',assumed:!!vi.assumed}); }
     s.members.forEach(function(m){ var g=st.addr[m.key]||{}, x=C.ip[m.key]||{}, isAuto=!(String(g.ip||'').trim());
       rows.push({t:'if',key:m.key,kind:m.kind,dev:m.d.name,iface:(m.kind==='host'||m.kind==='isp')?'–':shortPort(m.port),ip:g.ip||'',p:g.p||'',autoIp:x.dhcp?'DHCP':(x.ip||''),autoP:(x.p!=null&&x.p!==undefined)?'/'+x.p:'',src:isAuto?(x.src||''):(g.assumed?'assumed':'given'),rule:isAuto?(x.rule||''):(g.assumed?'assumed':'typed'),gw:(m.kind==='host'||m.kind==='mgmt')?(s.gw||''):'',fixed:m.kind==='mgmt'}); }); });
@@ -89,7 +90,10 @@ function demo(C,configs){ var st=C.st, s1=[], s2=[], proofs=[], hints=[];
       win=['netsh interface ipv4 set address name="Ethernet" static '+x.ip+' '+mask+(gw?' '+gw:'')]; if(dns) win.push('netsh interface ipv4 set dnsservers name="Ethernet" static '+dns+' primary'); win.push('ipconfig');
       note='Static address '+x.ip+' /'+p+' (mask '+mask+')'+(gw?', gateway '+gw:', no gateway known yet')+(dns?', DNS '+dns:'')+'.'; }
     else note='No address yet: fill it in on the Addresses step.';
-    if(gw) check.push('ping '+gw);
+    if(!C.pt){ kali.unshift('nmcli radio wifi off'); win.unshift('netsh interface set interface name="Wi-Fi" admin=disabled'); }
+    if(gw){ check.push('ping '+gw); if(!dh) kali.push('ping -c 3 '+gw); }
+    if(r.dhcp&&C.dhcp&&C.dhcp.server===d.name&&C.dhcp.hostSegs.length){ var rg=[], op=[], tg=0; C.dhcp.hostSegs.forEach(function(s2){ if(!s2.net) return; var a=s2.net.netn+1, b=s2.net.bcn-1, g2=ip2n(s2.gw||''); if(g2===b) b--; else if(g2===a) a++; var t='s'+(++tg); rg.push('--dhcp-range=set:'+t+','+n2ip(a)+','+n2ip(b)+','+s2.net.mask); if(s2.gw) op.push('--dhcp-option=tag:'+t+',3,'+s2.gw); });
+      if(rg.length){ var dv=''; C.dhcp.hostSegs.some(function(s2){ var v2=st.vlans[s2.vlan]||{}; if(v2.dns){ dv=v2.dns; return true; } return false; }); kali.push('sudo dnsmasq --no-daemon --port=0 --interface=eth0 --bind-interfaces '+rg.join(' ')+' '+op.join(' ')+(dv?' --dhcp-option=6,'+dv:'')+' --log-dhcp'); check.push('DHCP server: leave the dnsmasq window open; each lease shows DHCPDISCOVER, DHCPOFFER, DHCPREQUEST, DHCPACK'); } }
     if(r.web){ kali.push('sudo systemctl start apache2'); kali.push('curl -sI http://localhost | head -1'); check.push('web server: the last line must say HTTP/1.1 200 OK'); }
     hosts.push({name:d.name,web:!!r.web,dhcp:dh,note:note,kali:kali,win:win,check:check}); });
   hosts.sort(function(a,b){ return a.name<b.name?-1:a.name>b.name?1:0; });
@@ -131,6 +135,9 @@ function demo(C,configs){ var st=C.st, s1=[], s2=[], proofs=[], hints=[];
     if(l3s.length===2) l3s.forEach(function(d,i){ var other=l3s[1-i], ps=(ports[d.id]||[]).slice().sort(portSort).map(shortPort).join(', '); t5.push({dev:d.name+' down',cmd:'Unplug at '+d.name+': '+ps+'. Wait 15 seconds. PC: ipconfig /release · ipconfig /renew'+(beyond?' · ping '+beyond:'')+'. On '+other.name+': show standby brief',expect:'The PC still gets an address and pings. '+other.name+' says Active for every group. Plug the cables back and wait 30 seconds before the next test.'}); }); }
   if(t5.length) tests.push({title:'5. One L3 switch down (pull its cables, do not power it off)',rows:t5});
   if(!C.pt){ hints.unshift('Turn Wi-Fi off on every PC that is cabled to the rack. With Wi-Fi on, pings can leave through Wi-Fi: a rack address then fails, and 8.8.8.8 can succeed while the rack is broken.');
+    hints.push('A link shows up/up but nothing answers (no ARP entry on the firewall or router): unplug and replug that cable at both ends, then ping again. Seen on FW1 E1/2, 30 Nov.');
+    hints.push('Kali live USB says "Input/output error" when you start dnsmasq or apache2: the USB stick could not be read. Move it to another USB port or use another PC; it is not a config fault.');
+    hints.push('Static host lines for DAI / IP Source Guard: type the PC\'s own IP and MAC (ipconfig /all), not its gateway.');
     hints.push('SSNL rack: the devices reload the lab\'s basic config about 60 seconds after every boot. After a reboot wait for "Config Replace is Done" before pasting, and never power a device off to test (your config is not saved).');
     st.devices.forEach(function(d){ if(d.type==='router'&&(ports[d.id]||[]).indexOf('GigabitEthernet0/1/1')>=0) hints.push(d.name+' G0/1/1: on the SSNL lab routers this port carries the lab\'s own management link (seen on rack 1D, 29 Nov). If the paper names it, ask before unplugging the lab\'s cable; otherwise use G0/0/1.'); }); }
   return {s1:s1,s2:s2,proofs:proofs,hints:hints,hosts:hosts,tests:tests}; }

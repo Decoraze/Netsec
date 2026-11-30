@@ -152,13 +152,13 @@ function generate(C){
     if(shD.length){ A(K,'arp access-list STATIC-HOSTS'); shD.forEach(function(h){ A(K,' permit ip host '+h.ip+' mac host '+h.mac); }); A(K,' exit'); uniq(shD.map(function(h){return String(h.vlan);})).forEach(function(v){ A(K,'ip arp inspection filter STATIC-HOSTS vlan '+v); }); }
     sh.forEach(function(h){ var rg=h.port?rangeOfPort(rs,expandPort(h.port)):null; if(rg&&(rg.r.d.ipsg||rg.r.d.ipsgm)) A(K,'ip source binding '+h.mac+' vlan '+rg.vlan+' '+h.ip+' interface '+expandPort(h.port)); });
     var err=String(cfg.errSec||'').trim();
-    if(err){ var n0=K.L.length; if(anyD('mac')||anyD('ipsgm')) A(K,'errdisable recovery cause psecure-violation'); if(anyD('bpdu')) A(K,'errdisable recovery cause bpduguard'); if(anyD('starv')) A(K,'errdisable recovery cause dhcp-rate-limit'); if(anyD('dai')&&String(cfg.daiRate||'').trim()) A(K,'errdisable recovery cause arp-inspection');
+    if(err){ var n0=K.L.length; if((anyD('mac')||anyD('ipsgm'))&&(cfg.psViol||'shutdown')==='shutdown') A(K,'errdisable recovery cause psecure-violation'); if(anyD('bpdu')) A(K,'errdisable recovery cause bpduguard'); if(anyD('starv')) A(K,'errdisable recovery cause dhcp-rate-limit'); if(anyD('dai')&&String(cfg.daiRate||'').trim()) A(K,'errdisable recovery cause arp-inspection');
       if(K.L.length>n0) A(K,'errdisable recovery interval '+err); else C.warn('Errdisable recovery is set but no defence that shuts a port is ticked.',d.name); K.ver.push('show interfaces status err-disabled'); }
     if(t3) t3.pre.forEach(function(l){A(K,l);});
     // routed ports (L3 switch)
     routed.forEach(function(e){ var x=ipS(d.id+'|'+e.port), s=C.segOf[d.id+'|'+e.port]; A(K,'interface '+e.port); A(K,' no switchport');
       t3merge(K,t3,e.port,[],x?' ip address '+x.ip+' '+x.mask:null).forEach(function(l){A(K,l);});
-      if(s&&s.shsrp&&(s.shsrp.act.key===d.id+'|'+e.port||s.shsrp.sby.key===d.id+'|'+e.port)){ var w='Must still work when one L3 switch is down. The router and firewall send to one virtual address ('+s.shsrp.virt+', the last usable address) that whichever switch is alive answers. With one route per switch, replies can go to the dead one. To turn it off: right-click the L3 switch, Uplink HSRP = Off'; A(K,' standby 1 ip '+s.shsrp.virt,w); if(s.shsrp.act.key===d.id+'|'+e.port) A(K,' standby 1 priority 110',w,true); A(K,' standby 1 preempt',w,true); if(s.shsrp.act.key===d.id+'|'+e.port) svTrack.forEach(function(n){ A(K,' standby 1 track '+n+' decrement 20','Uplink HSRP follows the PC VLANs: see the track lines above.'); }); }
+      if(s&&s.shsrp&&(s.shsrp.act.key===d.id+'|'+e.port||s.shsrp.sby.key===d.id+'|'+e.port)){ var w='Must still work when one L3 switch is down. The router and firewall send to one virtual address ('+s.shsrp.virt+', the last usable address) that whichever switch is alive answers. With one route per switch, replies can go to the dead one. To turn it off: right-click the L3 switch, Uplink HSRP = Off'; A(K,' standby version 2',w,true); A(K,' standby 1 ip '+s.shsrp.virt,w); if(s.shsrp.act.key===d.id+'|'+e.port) A(K,' standby 1 priority 110',w,true); A(K,' standby 1 preempt',w,true); if(s.shsrp.act.key===d.id+'|'+e.port) svTrack.forEach(function(n){ A(K,' standby 1 track '+n+' decrement 20','Uplink HSRP follows the PC VLANs: see the track lines above.'); }); }
       if(t3&&t3.ifs[e.port]) t3.ifs[e.port].lines.forEach(function(l){A(K,l);});
       A(K,' no shutdown'); A(K,' exit'); });
     // trunks, grouped
@@ -202,7 +202,7 @@ function generate(C){
     // SVIs (L3 switch)
     if(isL3) memOf(d,['svi']).sort(function(a,b){return (+a.port.replace('Vlan',''))-(+b.port.replace('Vlan',''));}).forEach(function(m){ var x=ipS(m.key), s=m.seg, v=m.port.replace('Vlan',''); A(K,'interface '+m.port); if(x) A(K,' ip address '+x.ip+' '+x.mask);
       var h=C.dhcp.helper[m.key]; if(h) A(K,' ip helper-address '+h.ip,h.why);
-      if(s.hsrp){ if(+v>255) A(K,' standby version 2','HSRP version 1 only has groups 0 to 255'); A(K,' standby '+v+' ip '+s.virt); if(active(s)) A(K,' standby '+v+' priority 110'); A(K,' standby '+v+' preempt'); if(trackOn&&active(s)) A(K,' standby '+v+' track 1 decrement 20'); }
+      if(s.hsrp){ A(K,' standby version 2',+v>255?'HSRP version 1 only has groups 0 to 255':'As in ICT1013 Lab 6d: HSRP version 2 on every HSRP interface (same version on both L3 switches)'); A(K,' standby '+v+' ip '+s.virt); if(active(s)) A(K,' standby '+v+' priority 110'); A(K,' standby '+v+' preempt'); if(trackOn&&active(s)) A(K,' standby '+v+' track 1 decrement 20'); }
       A(K,' no shutdown'); A(K,' exit'); });
     // management SVI (L2 switch)
     if(!isL3){ var mm=memOf(d,['mgmt'])[0]; if(mm){ var mx=ipS(mm.key); if(mx){ A(K,'interface '+mm.port); A(K,' ip address '+mx.ip+' '+mx.mask); A(K,' no shutdown'); A(K,' exit'); if(mm.seg.gw) A(K,'ip default-gateway '+mm.seg.gw); } else C.warn('Management VLAN '+d.cfg.mgmtVlan+': type the management IP as IP/prefix.',d.name); } }

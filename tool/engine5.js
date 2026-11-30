@@ -97,6 +97,10 @@ function detect(st,raw){ var acts=[], hints=[], t=String(raw||'').replace(/[–�
   // roles
   var rd=/([A-Za-z][\w-]*)\s+(?:is\s+to\s+(?:function|act|serve)|functions|acts|serves|will\s+(?:function|act|serve))\s+as\s+(?:an?\s+|the\s+)?dhcp\s+server|([A-Za-z][\w-]*)\s+is\s+the\s+dhcp\s+server|dhcp\s+server\s+(?:running\s+|hosted\s+)?(?:at|on)\s+(?:the\s+)?(?:router\s+|server\s+)?([A-Za-z][\w-]*)/gi, seenD={};
   while((m=rd.exec(t))){ var dd=devByName(st,m[1]||m[2]||m[3]); if(!dd||seenD[dd.id]) continue; seenD[dd.id]=1; if(dd.type==='router'||dd.type==='l3sw') tick(dd.cfg,'dhcpServer',true,dd.name+' = DHCP server'); else if(isHost(dd)) tick(dd.cfg,'roles.dhcp',true,dd.name+' = DHCP server'); }
+  /* "R1 is the edge router towards the ISP and functions as DHCP server", "DSW1 is the gateway and the DHCP server for both VLANs": the sentence's subject */
+  t.split(/(?<=\.)\s+/).forEach(function(se){ var ph=/(?:functions?|acts?|serves?|is\s+to\s+(?:function|act|serve))\s+as\s+(?:an?\s+|the\s+)?dhcp\s+server|\band\s+(?:also\s+)?(?:the\s+|a\s+)?dhcp\s+server\b|\bis\s+(?:also\s+)?(?:the\s+|a\s+)?dhcp\s+server\b/i.exec(se); if(!ph) return;
+    var first=null, bestPos=-1; st.devices.forEach(function(d){ if(!(d.type==='router'||d.type==='l3sw'||(isHost(d)&&d.type!=='attacker'))) return; var re=new RegExp('(^|[^A-Za-z0-9])'+esc(d.name)+'(?![A-Za-z0-9])','gi'), x; while((x=re.exec(se))){ if(x.index<ph.index&&x.index>bestPos){ bestPos=x.index; first=d; } if(re.lastIndex===x.index) re.lastIndex++; } });
+    if(!first||seenD[first.id]) return; seenD[first.id]=1; if(first.type==='router'||first.type==='l3sw') tick(first.cfg,'dhcpServer',true,first.name+' = DHCP server'); else if(isHost(first)) tick(first.cfg,'roles.dhcp',true,first.name+' = DHCP server'); });
   var rp=/dhcp\s+pools?\s+on\s+(?:the\s+)?(?:router\s+)?([A-Za-z][\w-]*)/gi; while((m=rp.exec(t))){ var dp=devByName(st,m[1]); if(dp&&!seenD[dp.id]&&(dp.type==='router'||dp.type==='l3sw')){ seenD[dp.id]=1; tick(dp.cfg,'dhcpServer',true,dp.name+' = DHCP server'); } }
   var rv=/recover\w*(?:\s+(?:automatically|by\s+itself|itself|on\s+its\s+own|again))?\s+(?:after|in|within)\s+(\d+)\s*(?:s\b|sec|seconds)/i.exec(t); if(rv){ var swr=anchor(rv.index,isSwitch)||lastBefore(rv.index,isSwitch)||only(st.devices.filter(function(d){return d.type==='l2sw';})); if(swr) tick(swr.cfg,'errSec',String(rv[1]),swr.name+': auto-recover after '+rv[1]+' s'); else hints.push('Auto recovery after '+rv[1]+' s: type '+rv[1]+' in "Auto-recover after (s)" on the switch.'); }
   var rsu=/[^.]*(?:port\s+(?:must|should|is\s+to)\s+(?:stay|remain)\s+(?:up|enabled)|(?:must|should)\s+not\s+(?:be\s+)?shut\s*down|without\s+shutting|port\s+stays\s+up)[^.]*/i.exec(t);
@@ -112,6 +116,7 @@ function detect(st,raw){ var acts=[], hints=[], t=String(raw||'').replace(/[–�
   scan(/ip\s+(?:add\w*\s+)?and\s+mac\s+(?:add\w*\s+)?spoof\w*|mac\s+(?:add\w*\s+)?and\s+ip\s+(?:add\w*\s+)?spoof\w*|mac\s+(?:add\w*\s+)?spoof\w*/g,'ipsgm');
   scan(/spoof\w*\s+(?:source\s+)?(?:ip\s+)?add\w*[^.#]{0,40}?from\s+the\s+internet|(?:ip\s+)?(?:add\w*\s+)?spoof\w*[^.#]{0,60}?from\s+the\s+internet/g,'spoofin');
   scan(/ip\s+(?:add\w*\s+)?spoof\w*[^.#]{0,60}?to\s+the\s+internet/g,'spoofout');
+  scan(/spoof\w*\s+(?:source\s+)?(?:ip\s+)?add\w*[^.#]{0,40}?(?:out\s+)?to\s+the\s+internet/g,'spoofout');
   scan(/spoof\w*\s+ip\s+add\w*[^.#]{0,40}?to\s+the\s+internet/g,'spoofout');
   scan(/without\s+(?:the\s+)?(?:use\s+of\s+)?nat\b|no\s+nat\s+is\s+(?:used|allowed)/g,'nonat'); scan(/\bisp\s*2\b/g,'isp2');
   scan(/ip\s+(?:add\w*\s+)?spoof\w*/g,'ipsg');
@@ -125,7 +130,10 @@ function detect(st,raw){ var acts=[], hints=[], t=String(raw||'').replace(/[–�
   found.forEach(function(f,i){ var nextPos=(found[i+1]?found[i+1].pos:t.length), tail=t.slice(f.end,Math.min(nextPos,f.end+80)), vm=tail.match(/(?:on|in|for)\s+vlan\s*(\d+)/i), vlan=vm?vm[1]:null;
     if(L2N[f.kind]){ var sw=anchor(f.pos,isSwitch), cand=st.devices.filter(function(d){ return isSwitch(d)&&(d.cfg.ranges||[]).some(function(r){return !vlan||String(r.vlan)===vlan;}); });
       if(!sw) sw=only(cand); if(!sw){ hints.push(L2N[f.kind]+(vlan?' on VLAN '+vlan:'')+': tick it on the right switch range by hand.'); return; }
-      var rs=(sw.cfg.ranges||[]).filter(function(r){return !vlan||String(r.vlan)===vlan;}); if(!rs.length){ hints.push(sw.name+' has no port range'+(vlan?' in VLAN '+vlan:'')+' yet: add the range, then press Detect again ('+L2N[f.kind]+').'); return; }
+      var rs=(sw.cfg.ranges||[]).filter(function(r){return !vlan||String(r.vlan)===vlan;});
+      /* the sentence names ports ("MAC flooding attack on any port G1/0/2 - 12"): tick only the ranges that hold those ports */
+      var pm3=tail.match(new RegExp('\\bports?\\s+(?:G1\\/0\\/\\d+\\s*-\\s*(?:G1\\/0\\/)?\\d+|'+PRT+'|(?:GigabitEthernet|Gi|G)\\s?\\d+\\/\\d+\\/\\d+)','i'));
+      if(pm3){ var want=parseRange(pm3[0].replace(/^ports?\s+/i,'').replace(/\s+/g,'')); if(want&&!want.bad){ var rs2=rs.filter(function(r){ var pr=parseRange(r.ports); return pr&&pr.ports.some(function(p){ return want.ports.indexOf(p)>=0; }); }); if(rs2.length) rs=rs2; } } if(!rs.length){ hints.push(sw.name+' has no port range'+(vlan?' in VLAN '+vlan:'')+' yet: add the range, then press Detect again ('+L2N[f.kind]+').'); return; }
       rs.forEach(function(r){ tick(r.d,f.kind,true,sw.name+' / VLAN '+r.vlan+' → '+L2N[f.kind]); }); return; }
     if(f.kind==='dtag'){ var s2=anchor(f.pos,isSwitch)||only(st.devices.filter(function(d){return d.type==='l2sw'&&(d.cfg.ranges||[]).length;})); if(s2) tick(s2.cfg,'dtag',true,s2.name+' → Double tagging (native VLAN 999 on all trunks)'); else hints.push('Double tagging: tick it on a switch by hand.'); return; }
     if(f.kind==='slow'||f.kind==='syn'){ var F=anchor(f.pos,function(d){return d.type==='fw';})||only(fws); if(F) tick(F.cfg,f.kind,true,F.name+' → '+(f.kind==='slow'?'Slowloris':'TCP SYN flood')+' defence'); else hints.push((f.kind==='slow'?'Slowloris':'SYN flood')+': add a firewall, then tick it.'); return; }

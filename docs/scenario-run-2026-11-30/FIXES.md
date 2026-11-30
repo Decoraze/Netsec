@@ -72,3 +72,12 @@
 - NetFlow "Exporter source interface" (` source <port>` in the exporter). Set by the paste from "exports ... carry the address of R1 G0/0/0 as their source".
 - Notes PDF: a one-page "Quick notes" at the top (order of work, paper wording → where in the tool, traps).
 - Regression: older scripts, PY1-PY10 photos, Paper D, Sets 1-5 scripts: device configs unchanged except the intended management-VLAN fix (r4) and test text with interface PAT (rb).
+
+## From JY's strict run (1 Dec, 04:30)
+- `standby version 2` on every HSRP interface (ICT1013 Lab 6d).
+- `errdisable recovery cause psecure-violation` only when port security can shut the port (violation shutdown).
+- Question paste ticks a defence only on the ranges whose ports the sentence names ("MAC flooding attack on any port G1/0/2 - 12").
+- Warning when a PC is cabled to a port no range covers (it would land in VLAN 1).
+- DHCP server read when the name comes earlier in the sentence ("R1 is the edge router ... and functions as DHCP server", "DSW1 is the gateway ... and the DHCP server").
+- "spoofed source IP addresses out to the Internet" ticks ANTI-SPOOF.
+- Regression: older scripts, PY1-PY10, Paper D, Sets 1-5: configs unchanged except the added `standby version 2`.

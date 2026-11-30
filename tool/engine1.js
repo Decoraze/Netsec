@@ -184,6 +184,9 @@ function analyse(st){
     var ea={d:a,port:c.a.port,role:ra.role,vlan:ra.vlan,rg:ra.rg||null,implicit:!!ra.implicit,c:c,roas:ra.roas||null}, eb={d:b,port:c.b.port,role:rb.role,vlan:rb.vlan,rg:rb.rg||null,implicit:!!rb.implicit,c:c,roas:rb.roas||null};
     ea.o=eb; eb.o=ea; C.ends[a.id].push(ea); C.ends[b.id].push(eb); CE.push([ea,eb]); });
   C.CE=CE;
+  /* a PC on a port that no range covers, on a switch that has PC ranges: it silently lands in VLAN 1 */
+  CE.forEach(function(p){ p.forEach(function(e){ if(!e.implicit||!isSwitch(e.d)||!isHost(e.o.d)||!(C.ranges[e.d.id]||[]).length||C.transit[e.d.id]) return;
+    warn(e.o.d.name+' is cabled to '+e.d.name+' '+shortPort(e.port)+', but no port range of '+e.d.name+' covers '+shortPort(e.port)+', so it lands in VLAN 1. Add a range for that port with its VLAN (right-click '+e.d.name+'), or set the VLAN on the cable.',e.d.name); }); });
   /* a PC port range that swallows a cabled uplink or a port with a typed address: say so (the range wins and the link breaks silently otherwise) */
   CE.forEach(function(p){ p.forEach(function(e){ if(!e.rg||!isSwitch(e.d)) return; var od=e.o.d, ta=st.addr[e.d.id+'|'+e.port], typed=ta&&String(ta.ip||'').trim();
     var link=od.type==='router'||od.type==='fw'||od.type==='l3sw'||(isSwitch(od)&&e.o.role==='trunk');

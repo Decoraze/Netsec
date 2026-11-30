@@ -85,7 +85,7 @@ function t3def(){ return {
   vrf:{on:false,port:'',ip:'',svc:false} }; }
 function rangeDef(){ return {ports:'',vlan:'',d:{mac:false,dtp:false,bpdu:false,starv:false,rogue:false,dai:false,ipsg:false,ipsgm:false}}; }
 function cfgDef(type){
-  if(type==='l2sw'||type==='l3sw') return {ranges:[],psMax:'',psViol:'shutdown',psSticky:false,starvRate:'10',daiRate:'',snoopMac:false,errSec:'',dtag:false,nativeVlan:'',rootGuard:false,stpRoot:false,unusedShut:false,unusedVlan:'',staticHosts:[],mgmtVlan:'',mgmtIp:'',dhcpServer:false,spanSrc:'',spanDst:'',acls:[],extra:'',t3:t3def()};
+  if(type==='l2sw'||type==='l3sw') return {ranges:[],psMax:'',psViol:'shutdown',psSticky:false,starvRate:'10',daiRate:'',snoopMac:false,errSec:'',dtag:false,nativeVlan:'',rootGuard:false,stpRoot:false,unusedShut:false,unusedVlan:'',staticHosts:[],mgmtVlan:'',mgmtIp:'',dhcpServer:false,ecMode:'active',spanSrc:'',spanDst:'',acls:[],extra:'',t3:t3def()};
   if(type==='router') return {noNat:false,dhcpServer:false,smurf:false,antiSpoof:false,edgeIn:false,bogonIn:false,patIf:false,acls:[],extra:'',t3:t3def()};
   if(type==='fw') return {zones:{},https:false,icmp:'auto',slow:false,syn:false,idle:false,intercept:false,scan:false,shun:false,sameSec:false,synMax:'50',synPer:'5',connMax:'100',connPer:'5',idleT:'0:05:00',acls:[],extra:'',t3:t3def()};
   if(type==='pc'||type==='server'||type==='attacker') return {roles:{dhcp:false,tacacs:false,radius:false,web:false,dns:false,syslog:false,ntp:false,netflow:false,jump:false},webPublic:true,mode:'auto'};
@@ -184,6 +184,15 @@ function analyse(st){
     var ea={d:a,port:c.a.port,role:ra.role,vlan:ra.vlan,rg:ra.rg||null,implicit:!!ra.implicit,c:c,roas:ra.roas||null}, eb={d:b,port:c.b.port,role:rb.role,vlan:rb.vlan,rg:rb.rg||null,implicit:!!rb.implicit,c:c,roas:rb.roas||null};
     ea.o=eb; eb.o=ea; C.ends[a.id].push(ea); C.ends[b.id].push(eb); CE.push([ea,eb]); });
   C.CE=CE;
+  /* --- EtherChannel (ICT1013 Lab 6a): two or more trunk cables between the same two switches become one bundle ---
+     Each switch has its own mode (LACP active / passive, PAgP desirable / auto, on, or none = plain parallel trunks). */
+  C.bundles=[]; (function(){ var by={}; CE.forEach(function(p){ var a=p[0], b=p[1]; if(a.role!=='trunk'||b.role!=='trunk'||a.roas||b.roas||!isSwitch(a.d)||!isSwitch(b.d)) return; var k=[a.d.id,b.d.id].sort().join('~'); (by[k]=by[k]||[]).push(p); });
+    var keys=Object.keys(by).filter(function(k){ return by[k].length>=2; }).sort(function(x,y){ var ax=by[x][0], ay=by[y][0]; return nameSort(ax[0].d,ay[0].d)||nameSort(ax[1].d,ay[1].d); }), n=0;
+    var fam=function(m){ return (m==='active'||m==='passive')?'LACP':(m==='desirable'||m==='auto')?'PAgP':'on'; };
+    keys.forEach(function(k){ var ps=by[k], d1=ps[0][0].d, d2=ps[0][1].d, m1=String(d1.cfg.ecMode||'active'), m2=String(d2.cfg.ecMode||'active'); if(m1==='none'||m2==='none') return; n++;
+      if(fam(m1)!==fam(m2)) warn('EtherChannel '+d1.name+' – '+d2.name+': '+d1.name+' uses '+m1+' ('+fam(m1)+') and '+d2.name+' uses '+m2+' ('+fam(m2)+'). Both ends must use the same protocol, or the bundle never forms.',d1.name);
+      else if((m1==='passive'&&m2==='passive')||(m1==='auto'&&m2==='auto')) warn('EtherChannel '+d1.name+' – '+d2.name+': both ends are '+m1+', so neither starts the negotiation. Set one end to '+(m1==='passive'?'active':'desirable')+'.',d1.name);
+      var bd={n:n,devs:[d1,d2],ports:{}}; bd.ports[d1.id]=[]; bd.ports[d2.id]=[]; ps.forEach(function(p){ p.forEach(function(e){ e.po={n:n,mode:String(e.d.cfg.ecMode||'active'),b:bd}; bd.ports[e.d.id].push(e.port); }); }); C.bundles.push(bd); }); })();
   function ekey(e){ return e.d.type==='isp' ? e.d.id+'|'+e.port : e.d.id+'|'+e.port; }
   C.ekey=ekey;
 
@@ -668,7 +677,7 @@ function generate(C){
       if(t3&&t3.ifs[e.port]) t3.ifs[e.port].lines.forEach(function(l){A(K,l);});
       A(K,' no shutdown'); A(K,' exit'); });
     // trunks, grouped
-    var groups=[], gmap={};
+    var groups=[], gmap={}, pos={};
     function grp(key,port,lines){ if(!gmap[key]){ gmap[key]={ports:[],lines:lines}; groups.push(gmap[key]); } gmap[key].ports.push(port); }
     trunks.forEach(function(e){ var a=[]; if(pt&&isL3) a.push({s:' switchport trunk encapsulation dot1q   !PT'}); a.push({s:' switchport mode trunk'}); if(allowed.length) a.push({s:' switchport trunk allowed vlan '+allowed.join(',')});
       if(comp.dtp&&anyD('dtp')) a.push({s:' switchport nonegotiate'});
@@ -676,6 +685,9 @@ function generate(C){
       if(cfg.rootGuard&&e.o.d.type==='l2sw') a.push({s:' spanning-tree guard root'});
       if(snoopV.length) a.push({s:' ip dhcp snooping trust',why:'Uplinks must be trusted or DHCP offers are dropped and no PC gets an address'});
       if(daiV.length) a.push({s:' ip arp inspection trust',why:'Uplinks must be trusted or ARP replies from the gateway are dropped'});
+      if(e.po){ /* member ports carry only the trunk settings and the channel-group; everything else (trust, root guard) goes on the Port-channel */
+        var sw=a.filter(function(x){ return /^ switchport /.test(x.s); }), mem=sw.concat([{s:' channel-group '+e.po.n+' mode '+e.po.mode,why:'EtherChannel '+e.po.n+' to '+e.o.d.name+': '+(e.po.mode==='on'?'fixed mode, no negotiation':(e.po.mode==='active'||e.po.mode==='passive'?'LACP':'PAgP')+', this end '+e.po.mode)},{s:' no shutdown'},{s:' exit'}]);
+        grp('M'+e.po.n+mem.map(function(x){return x.s;}).join('|'),e.port,mem); if(!pos[e.po.n]) pos[e.po.n]=a.concat([{s:' exit'}]); return; }
       a.push({s:' no shutdown'},{s:' exit'}); grp('T'+a.map(function(x){return x.s;}).join('|'),e.port,a); });
     // access ports to routers / firewall / L3 switch routed ports (shared segment), and hosts outside any range
     acc.forEach(function(e){ if(e.rg) return; var host=isHost(e.o.d), a=[{s:' switchport mode access'},{s:' switchport access vlan '+e.vlan}]; if(host) a.push({s:' spanning-tree portfast'});
@@ -683,6 +695,7 @@ function generate(C){
       if(trustIt&&snoopV.indexOf(e.vlan)>=0) a.push({s:' ip dhcp snooping trust',why:'The port towards the DHCP server / gateway must be trusted'}); if(!host&&daiV.indexOf(e.vlan)>=0) a.push({s:' ip arp inspection trust',why:'The port towards the gateway must be trusted'});
       a.push({s:' no shutdown'},{s:' exit'}); grp('A'+a.map(function(x){return x.s;}).join('|'),e.port,a); });
     groups.forEach(function(g){ A(K,ifaceCmdPorts(g.ports)); g.lines.forEach(function(x){ A(K,x.s,x.why); }); });
+    Object.keys(pos).sort(function(x,y){return +x-+y;}).forEach(function(n){ A(K,'interface Port-channel'+n,'The bundle itself. Settings typed here apply to every cable in it'); pos[n].forEach(function(x){ A(K,x.s,x.why); }); K.ver.push('show etherchannel summary'); });
     // PC ranges
     rs.forEach(function(x){ var q=x.r.d; A(K,ifaceCmd(x.pr.parts)); A(K,' switchport mode access'); A(K,' switchport access vlan '+x.vlan); A(K,' spanning-tree portfast');
       if(q.dtp) A(K,' switchport nonegotiate'); if(q.bpdu) A(K,' spanning-tree bpduguard enable');

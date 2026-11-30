@@ -140,7 +140,7 @@ function generate(C){
       if(t3&&t3.ifs[e.port]) t3.ifs[e.port].lines.forEach(function(l){A(K,l);});
       A(K,' no shutdown'); A(K,' exit'); });
     // trunks, grouped
-    var groups=[], gmap={};
+    var groups=[], gmap={}, pos={};
     function grp(key,port,lines){ if(!gmap[key]){ gmap[key]={ports:[],lines:lines}; groups.push(gmap[key]); } gmap[key].ports.push(port); }
     trunks.forEach(function(e){ var a=[]; if(pt&&isL3) a.push({s:' switchport trunk encapsulation dot1q   !PT'}); a.push({s:' switchport mode trunk'}); if(allowed.length) a.push({s:' switchport trunk allowed vlan '+allowed.join(',')});
       if(comp.dtp&&anyD('dtp')) a.push({s:' switchport nonegotiate'});
@@ -148,6 +148,9 @@ function generate(C){
       if(cfg.rootGuard&&e.o.d.type==='l2sw') a.push({s:' spanning-tree guard root'});
       if(snoopV.length) a.push({s:' ip dhcp snooping trust',why:'Uplinks must be trusted or DHCP offers are dropped and no PC gets an address'});
       if(daiV.length) a.push({s:' ip arp inspection trust',why:'Uplinks must be trusted or ARP replies from the gateway are dropped'});
+      if(e.po){ /* member ports carry only the trunk settings and the channel-group; everything else (trust, root guard) goes on the Port-channel */
+        var sw=a.filter(function(x){ return /^ switchport /.test(x.s); }), mem=sw.concat([{s:' channel-group '+e.po.n+' mode '+e.po.mode,why:'EtherChannel '+e.po.n+' to '+e.o.d.name+': '+(e.po.mode==='on'?'fixed mode, no negotiation':(e.po.mode==='active'||e.po.mode==='passive'?'LACP':'PAgP')+', this end '+e.po.mode)},{s:' no shutdown'},{s:' exit'}]);
+        grp('M'+e.po.n+mem.map(function(x){return x.s;}).join('|'),e.port,mem); if(!pos[e.po.n]) pos[e.po.n]=a.concat([{s:' exit'}]); return; }
       a.push({s:' no shutdown'},{s:' exit'}); grp('T'+a.map(function(x){return x.s;}).join('|'),e.port,a); });
     // access ports to routers / firewall / L3 switch routed ports (shared segment), and hosts outside any range
     acc.forEach(function(e){ if(e.rg) return; var host=isHost(e.o.d), a=[{s:' switchport mode access'},{s:' switchport access vlan '+e.vlan}]; if(host) a.push({s:' spanning-tree portfast'});
@@ -155,6 +158,7 @@ function generate(C){
       if(trustIt&&snoopV.indexOf(e.vlan)>=0) a.push({s:' ip dhcp snooping trust',why:'The port towards the DHCP server / gateway must be trusted'}); if(!host&&daiV.indexOf(e.vlan)>=0) a.push({s:' ip arp inspection trust',why:'The port towards the gateway must be trusted'});
       a.push({s:' no shutdown'},{s:' exit'}); grp('A'+a.map(function(x){return x.s;}).join('|'),e.port,a); });
     groups.forEach(function(g){ A(K,ifaceCmdPorts(g.ports)); g.lines.forEach(function(x){ A(K,x.s,x.why); }); });
+    Object.keys(pos).sort(function(x,y){return +x-+y;}).forEach(function(n){ A(K,'interface Port-channel'+n,'The bundle itself. Settings typed here apply to every cable in it'); pos[n].forEach(function(x){ A(K,x.s,x.why); }); K.ver.push('show etherchannel summary'); });
     // PC ranges
     rs.forEach(function(x){ var q=x.r.d; A(K,ifaceCmd(x.pr.parts)); A(K,' switchport mode access'); A(K,' switchport access vlan '+x.vlan); A(K,' spanning-tree portfast');
       if(q.dtp) A(K,' switchport nonegotiate'); if(q.bpdu) A(K,' spanning-tree bpduguard enable');

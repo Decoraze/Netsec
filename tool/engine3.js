@@ -29,7 +29,10 @@ function generate(C){
   function vrfPort(d,p){ var v=d&&d.cfg&&d.cfg.t3&&d.cfg.t3.vrf; return !!(v&&v.on&&expandPort(v.port)===p); }
   var insideSegs=C.segs.filter(function(s){return s.net&&s.kind!=='wan'&&!s.rm.some(function(m){return vrfPort(m.d,m.port);});}).sort(function(a,b){ return (segRank(a)-segRank(b))||((+a.vlan||0)-(+b.vlan||0)); });
   function insideFor(d){ return insideSegs.filter(function(s){ if(s.rm.some(function(m){return m.d===d;})) return true; var t=uniq(s.rm.map(function(m){return m.d.id;})); return t.length>0&&C.firstHops(d.id,t).length>0; }); }
-  var webs=st.devices.filter(function(d){ return isHost(d)&&d.cfg.roles.web; }).map(function(d){ return {d:d,ip:C.devIp(d),pub:d.cfg.webPublic!==false}; });
+  /* cable components: a web server on a separate question's devices must not leak into this question's NAT or firewall lists (Set 4 run, 30 Nov) */
+  var compOf={}; (function(){ var adj={}; st.cables.forEach(function(c){ (adj[c.a.dev]=adj[c.a.dev]||[]).push(c.b.dev); (adj[c.b.dev]=adj[c.b.dev]||[]).push(c.a.dev); }); var n=0; st.devices.forEach(function(d){ if(compOf[d.id]!=null) return; n++; var q=[d.id]; compOf[d.id]=n; while(q.length){ var x=q.shift(); (adj[x]||[]).forEach(function(y){ if(compOf[y]==null){ compOf[y]=n; q.push(y); } }); } }); })();
+  var sameComp=function(a,b){ return a&&b&&compOf[a.id]===compOf[b.id]; };
+  var webs=st.devices.filter(function(d){ return isHost(d)&&d.cfg.roles.web; }).map(function(d){ return {d:d,ip:C.devIp(d),pub:d.cfg.webPublic!==false&&C.edges.some(function(e){return sameComp(e,d);})}; });
   var pubWebs=webs.filter(function(w){return w.pub&&w.ip;});
 
   /* ---- firewall policy: which flows need a permit ---- */
@@ -258,7 +261,7 @@ function generate(C){
     var ozn=(zl.filter(function(z){return z.cls==='outside';})[0]||{name:'outside'}).name;
     if(cfg.scan){ A(K,'icmp deny any '+ozn); if(cfg.shun){ A(K,'threat-detection basic-threat'); A(K,'threat-detection scanning-threat shun'); A(K,'threat-detection scanning-threat shun duration 3600'); } }
     if((cfg.slow||cfg.syn)&&pt) C.warn('Packet Tracer\'s ASA has no connection limits, so the '+(cfg.syn?'SYN flood':'Slowloris')+' defence is left out in Packet Tracer mode. Switch Platform to Real rack to see those lines, and test them on the rack.',F.name);
-    if((cfg.slow||cfg.syn)&&!pt){ var ws=webs.filter(function(w){return w.ip;}); if(!ws.length) C.warn((cfg.slow?'Slowloris':'SYN flood')+' defence needs the web server: tick the Web role on the server and give it an IP.',F.name);
+    if((cfg.slow||cfg.syn)&&!pt){ var ws=webs.filter(function(w){return w.ip&&sameComp(w.d,F);}); if(!ws.length) C.warn((cfg.slow?'Slowloris':'SYN flood')+' defence needs the web server: tick the Web role on the server and give it an IP.',F.name);
       else { ws.forEach(function(w){ A(K,'access-list WEB-TRAFFIC extended permit tcp any host '+w.ip+' eq www'); if(cfg.https) A(K,'access-list WEB-TRAFFIC extended permit tcp any host '+w.ip+' eq https'); }); A(K,'class-map WEB-CLASS'); A(K,' match access-list WEB-TRAFFIC'); A(K,' exit'); A(K,'policy-map WEB-POLICY'); A(K,' class WEB-CLASS');
         function nv(v,dflt){ v=String(v==null?'':v).trim(); return /^\d+$/.test(v)?v:dflt; }
         if(cfg.syn) A(K,'  set connection embryonic-conn-max '+nv(cfg.synMax,'50')+' per-client-embryonic-max '+nv(cfg.synPer,'5')); if(cfg.slow) A(K,'  set connection conn-max '+nv(cfg.connMax,'100')+' per-client-max '+nv(cfg.connPer,'5')); if(cfg.idle) A(K,'  set connection timeout idle '+(/^\d+:\d\d:\d\d$/.test(String(cfg.idleT||'').trim())?String(cfg.idleT).trim():'0:05:00'));

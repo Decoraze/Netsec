@@ -31,3 +31,13 @@ console.log(bad?('fix1130: '+bad+' FAILED'):'fix1130: all ok');
   st=E.preset('B'); const pcA=E.devByName(st,'PC-A'); const R0=E.run(st); const k=pcA.id+'|NIC'; const seg=R0.C.mem[k]&&R0.C.mem[k].seg;
   rep=E.applyTable(st,'PC-A NIC DHCP /24 10.1.1.254'); ok(rep[0].ok,'PC row ok'); if(seg&&seg.kind==='vlan') ok(st.vlans[seg.vlan].gw==='10.1.1.254','PC row gateway reaches VLAN '+seg.vlan+': '+st.vlans[seg.vlan].gw); else console.log('note: PC-A not on a VLAN in preset B'); }
 console.log(bad?('fix1130b: '+bad+' FAILED'):'fix1130b: all ok');
+{ // Set 4: Q1 web server (PC-A on R1/SW1) must not leak into Q2's R2 NAT or FW1 lists
+  const st=E.newState(); ['router:R1','l2sw:SW1','pc:PC-A','fw:FW1','router:R2','isp:ISP','server:PC-C'].forEach(x=>{const [t,n]=x.split(':');E.addDevice(st,t,10,10,n);});
+  const id=n=>E.devByName(st,n).id;
+  E.addCable(st,id('R1'),'GigabitEthernet0/0/1',id('SW1'),'GigabitEthernet1/0/1'); E.addCable(st,id('SW1'),'GigabitEthernet1/0/2',id('PC-A'),'NIC');
+  E.addCable(st,id('FW1'),'Ethernet1/1',id('R2'),'GigabitEthernet0/0/1'); E.addCable(st,id('R2'),'GigabitEthernet0/0/0',id('ISP'),E.hostPort(st,E.devByName(st,'ISP'))); E.addCable(st,id('FW1'),'Ethernet1/4',id('PC-C'),'NIC');
+  E.devByName(st,'PC-A').cfg.roles.web=true; E.devByName(st,'PC-C').cfg.roles.web=true; E.devByName(st,'FW1').cfg.syn=true;
+  st.addr[id('PC-A')+'|NIC']={ip:'192.168.44.190',p:'26'}; st.addr[id('PC-C')+'|NIC']={ip:'172.16.1.2',p:'29'};
+  const R=E.run(st), r2=R.configs.find(k=>k.name==='R2').lines.join('\n'), fw=R.configs.find(k=>k.name==='FW1').lines.join('\n');
+  ok(!/192\.168\.44\.190/.test(r2),'Q1 web server not in R2 NAT'); ok(!/192\.168\.44\.190/.test(fw),'Q1 web server not in FW1 lists'); ok(/static 172\.16\.1\.2 /.test(r2),'Q2 web server still gets static NAT'); }
+console.log(bad?('fix1130c: '+bad+' FAILED'):'fix1130c: all ok');

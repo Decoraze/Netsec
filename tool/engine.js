@@ -899,7 +899,8 @@ function demo(C,configs){ var st=C.st, s1=[], s2=[], proofs=[], hints=[];
   var ports={}; C.CE.forEach(function(p){ p.forEach(function(e){ if(isNet(e.d)) (ports[e.d.id]=ports[e.d.id]||[]).push(e.port); }); });
   // 1. cables
   var t1=[]; st.devices.forEach(function(d){ var ps=ports[d.id]; if(!ps||!ps.length) return; ps=ps.slice().sort(portSort); var list=ps.map(shortPort).join(', ');
-    if(d.type==='l2sw'||d.type==='l3sw') t1.push({dev:d.name,cmd:'show interfaces status | include connected',expect:list+' must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors.'});
+    if(d.type==='l2sw'||d.type==='l3sw'){ var vl=[]; C.CE.forEach(function(pp){ var me=pp[0].d===d?pp[0]:(pp[1].d===d?pp[1]:null), ot=me===pp[0]?pp[1]:pp[0]; if(!me||!isHost(ot.d)) return; (C.ranges[d.id]||[]).forEach(function(r){ if(r.set[me.port]) vl.push(shortPort(me.port)+' = VLAN '+r.vlan+' ('+ot.d.name+')'); }); });
+      t1.push({dev:d.name,cmd:'show interfaces status | include connected',expect:list+' must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors.'+(vl.length?' Check the Vlan column: '+vl.join(', ')+'. A PC port still showing VLAN 1 means the paste lost lines: paste that switch\'s block again.':'')}); }
     else if(d.type==='router') t1.push({dev:d.name,cmd:'show ip interface brief',expect:list+': up / up'});
     else if(d.type==='fw') t1.push({dev:d.name,cmd:'show interface ip brief',expect:list+': up / up'}); });
   if(t1.length) tests.push({title:'1. Cables (before anything else)',rows:t1});

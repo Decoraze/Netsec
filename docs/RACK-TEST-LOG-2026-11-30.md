@@ -7,7 +7,7 @@ Three timed runs from an empty canvas, then a mop-up of features not yet run on 
 |---|---|---|---|
 | 1 | Practice Paper D (this year's layout: PC-C DHCP server behind FW1, triangle SW1-SW2-DSW1, DAI on SW1, IP+MAC spoofing on SW2, FW1+R1+web, TACACS+ console) | 09:47-11:15, about 90 min (about 65 without setup problems) | All tests REPORTED passing. FW1 accepted `eq tacacs`. |
 | 2 | Set 1 (R1 DHCP server behind FW1, SW1 starvation + ARP poisoning; R2 ISP1 NAT, web server, ping sweep / port scan) | 13:00-14:27, about 75 min net | All passing, SEEN. DHCP from a router through FW1 (inside 100 to level 50) needs no firewall rule. |
-| 3 | Set 4 (R1 two pools, SW2 starvation + MAC flooding + 60 s recovery; R2 ISP2 without NAT, SYN flood, spoofing out) | 15:20-16:55 | Q1 SEEN passing. Q2: R2 reaches ISP2 (SEEN) once Set 1's leftover EDGE-IN was gone; PC-C Internet and web page from outside still to confirm. |
+| 3 | Set 4 (R1 two pools, SW2 starvation + MAC flooding + 60 s recovery; R2 ISP2 without NAT, SYN flood, spoofing out) | 15:20-16:55 | Q1 SEEN passing. Q2 fully proven once Set 1's leftover EDGE-IN was gone: R2 pings ISP2 5/5 (SEEN), PC-C 129.126.142.38 pings 8.8.8.8 with no NAT (SEEN), web page opens from a phone on campus Wi-Fi (REPORTED). |
 
 ## Mop-up (tool's exact lines, pasted on spare ports)
 | Feature | Result |
@@ -21,10 +21,10 @@ Three timed runs from an empty canvas, then a mop-up of features not yet run on 
 | EDGE-ANTISPOOF (bogon list in on the ISP port, ISP host permitted first) | accepted, ISP ping still works (SEEN) |
 | FW1 ACL `eq syslog` | accepted (SEEN) |
 | DAI with a static host (`arp access-list` + `ip arp inspection filter`) | works (Run 1) |
-| `errdisable recovery cause psecure-violation` / `dhcp-rate-limit`, `interval 60` | both Enabled (SEEN) |
+| `errdisable recovery cause psecure-violation` / `dhcp-rate-limit`, `interval 60` | both Enabled; full cycle SEEN on SW2 G1/0/5: second MAC (laptop + its bridged VM) at 09:07:00 UTC, `err-disabled psecure-violation`, `%PM-4-ERR_RECOVER` at 09:07:59, port `connected` again |
 | NTP against the ISP link address 172.17.9.18 | ISP does not serve NTP (reach 0, stratum 16) |
 | NTP against an Internet server: `ntp source GigabitEthernet0/0/1` + `ntp server 216.239.35.0`, through NAT, no `ntp authenticate` | synced: `*~216.239.35.0 .GOOG. st 1` (SEEN). The tool's form for an edge router is proven. |
-| PAT on the ISP interface (`ip nat inside source list NAT-INSIDE interface GigabitEthernet0/0/0 overload`) | accepted; ping to the ISP from the inside port 5/5 (SEEN) |
+| PAT on the ISP interface (`ip nat inside source list NAT-INSIDE interface GigabitEthernet0/0/0 overload`) | accepted; ping to the ISP from the inside port 5/5; table shows 10.4.4.1 as 172.17.9.17 (SEEN) |
 Not run: RADIUS, ASA scan shun, routed link between two L3 switches.
 
 ## Mistakes at the rack (useful for Wednesday)

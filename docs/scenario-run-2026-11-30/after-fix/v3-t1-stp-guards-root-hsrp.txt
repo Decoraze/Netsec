@@ -20,7 +20,7 @@ STEPS (everything done in the builder, in order)
   RANGE SW1 G1/0/13-20 = VLAN 20
   RANGE SW2 G1/0/1-12 = VLAN 10
   RANGE SW2 G1/0/13-20 = VLAN 20
-  QUESTION pasted. Builder ticked: Rack 4B → Appendix A set | SW1: ports G1/0/1 - 12 = VLAN 10 (already set) | SW2: ports G1/0/1 - 12 = VLAN 10 (already set) | SW1: ports G1/0/13 - 20 = VLAN 20 (already set) | SW2: ports G1/0/13 - 20 = VLAN 20 (already set) | SW1: auto-recover after 30 s
+  QUESTION pasted. Builder ticked: Rack 4B → Appendix A set | SW1: ports G1/0/1 - 12 = VLAN 10 (already set) | SW2: ports G1/0/1 - 12 = VLAN 10 (already set) | SW1: ports G1/0/13 - 20 = VLAN 20 (already set) | SW2: ports G1/0/13 - 20 = VLAN 20 (already set) | DSW1: STP priority 4096 | SW1: auto-recover after 30 s
     hint: STP / BPDU guard: tick it on the right switch range by hand.
     hint: STP / BPDU guard: tick it on the right switch range by hand.
     hint: STP / BPDU guard: tick it on the right switch range by hand.
@@ -124,7 +124,7 @@ vlan 10
 vlan 20
  name VLAN20
  exit
-spanning-tree vlan 10,20 root primary
+spanning-tree vlan 10,20 priority 4096
 interface range GigabitEthernet1/0/1 - 2
  switchport mode trunk
  switchport trunk allowed vlan 10,20

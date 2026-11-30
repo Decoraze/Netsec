@@ -58,6 +58,18 @@ function detect(st,raw){ var acts=[], hints=[], t=String(raw||'').replace(/[–�
     addRange(sws,m[1],m[3],how); used.push([rStart,rEnd]);
     if(rr.lastIndex>rEnd+6) rr.lastIndex=rEnd+6; }
 
+  // Option 82 kept on the snooping switch ("SW1 must go on adding its own information ... do not turn this off"): fix it on the relay
+  t.split(/(?<=\.)\s+/).forEach(function(se){ if(!/(?:go\s+on|keep|continue)\s+(?:adding|inserting|to\s+add|to\s+insert)[^.]{0,40}(?:own\s+information|option\s*82|information)|option\s*82[^.]{0,40}(?:must\s+not|should\s+not|do\s+not)\s+(?:be\s+)?(?:turn|disabl|remov|switch)/i.test(se)) return;
+    var sw=null; swM.forEach(function(x){ if(!sw&&se.indexOf(x.d.name)>=0) sw=x.d; }); if(!sw) sw=only(st.devices.filter(function(d){ return d.type==='l2sw'&&(d.cfg.ranges||[]).length; }));
+    if(sw) tick(sw.cfg,'opt82','relay',sw.name+': option 82 kept; the relay trusts it (ip dhcp relay information trust-all)'); else hints.push('Option 82 must stay on the access switch: set "Option 82" to "keep it" in that switch\'s options.'); });
+  // NAT without overload ("one host per public address", "an address is not shared")
+  if(/one\s+(?:inside\s+)?(?:host|user|pc)\s+per\s+(?:public\s+)?(?:ip\s+)?address|address\s+is\s+not\s+shared|without\s+(?:overload|port\s+address\s+translation|pat)\b/i.test(t)){ var Rno=C.edges.filter(function(d){return d.type==='router';})[0]||only(st.devices.filter(function(d){return d.type==='router';})); if(Rno) tick(Rno.cfg,'natNoOverload',true,Rno.name+' → NAT without overload (one host per public address)'); else hints.push('NAT without overload: tick it on the edge router.'); }
+  // STP bridge priority ("DSW1 must be the root bridge ... with bridge priority 4096")
+  (function(){ var re9=/[^.]*?(?:bridge\s+)?priority\s+(\d{1,5})[^.]*/gi, pm=null, x9; while((x9=re9.exec(t))){ if(/root|spanning|stp|bridge/i.test(x9[0])&&!/hsrp|standby|active\s+gateway/i.test(x9[0])){ pm=x9; break; } } if(!pm) return; var d0=null; swM.forEach(function(x){ if(!d0&&pm[0].indexOf(x.d.name)>=0) d0=x.d; }); if(d0) tick(d0.cfg,'stpPrio',pm[1],d0.name+': STP priority '+pm[1]); else hints.push('STP priority '+pm[1]+': type it in the root switch\'s "STP priority number" box.'); })();
+  // NetFlow export source ("the exports of R1 must carry the address of R1 G0/0/0 as their source")
+  (function(){ var nm=/[^.]*(?:export|netflow|flow)[^.]*?(?:source|from)[^.]*/i.exec(t); if(!nm) return; var pm2=nm[0].match(/\b(G(?:i(?:gabitEthernet)?)?\s?\d+\/\d+\/\d+)\b/i); if(!pm2) return; var dn=null; st.devices.forEach(function(d){ if(!dn&&(d.type==='router'||isSwitch(d))&&new RegExp('\\b'+esc(d.name)+'\\b').test(nm[0])) dn=d; });
+    if(dn&&dn.cfg.t3&&dn.cfg.t3.netflow){ tick(dn.cfg,'t3.netflow.src',expandPort(pm2[1].replace(/\s/g,'')),dn.name+': NetFlow export source '+pm2[1]); } })();
+
   // NTP key number and key text: "MD5 authentication with key number 5 and key string NTP6E", "key 1 SUPERSECRET"
   t.split(/(?<=\.)\s+/).forEach(function(se){ if(!/\bntp\b|clock|\btime\b/i.test(se)) return; var km=se.match(/\bkey\s*(?:number|id|no\.?)?\s*(\d{1,5})\b(?:,?\s+(?!and\b|with\b|for\b|on\b|to\b|is\b|as\b|the\b|string\b|text\b|md5\b)["']?([A-Za-z0-9!@#$%^&*_\-]{3,})["']?)?/i), ks=se.match(/(?:key\s+string|key\s+text|string|password)\s+(?:of\s+|is\s+)?["']?([A-Za-z0-9!@#$%^&*_\-]{3,})["']?/i);
     if(km&&String(st.secrets.ntpKeyId||'1')!==km[1]){ var o1=st.secrets.ntpKeyId; st.secrets.ntpKeyId=km[1]; acts.push({label:'NTP key number '+km[1],undo:function(){ st.secrets.ntpKeyId=o1; }}); }

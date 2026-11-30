@@ -110,7 +110,7 @@ function t3ios(C,d){ var st=C.st, S=st.secrets, KID=(/^\d{1,10}$/.test(String(st
   if(t.netflow.on){ o.any=true; var col=srvIp(C,d,'netflow',t.netflow.collector);
     o.pre.push('flow record NF-RECORD',' match ipv4 source address',' match ipv4 destination address',' match transport source-port',' match transport destination-port',' match ipv4 protocol');
     if(t.netflow.tos) o.pre.push(' match ipv4 tos'); if(t.netflow.ifin) o.pre.push(' match interface input');
-    o.pre.push(' collect counter bytes'+((swv&&!C.pt)?' long':''),' collect counter packets'+((swv&&!C.pt)?' long':''),' exit','flow exporter NF-EXPORTER',' destination '+(col||'<COLLECTOR_IP>')); if(t.netflow.v9) o.pre.push(' export-protocol netflow-v9');
+    o.pre.push(' collect counter bytes'+((swv&&!C.pt)?' long':''),' collect counter packets'+((swv&&!C.pt)?' long':''),' exit','flow exporter NF-EXPORTER',' destination '+(col||'<COLLECTOR_IP>')); if(String(t.netflow.src||'').trim()) o.pre.push(' source '+expandPort(String(t.netflow.src).trim())); if(t.netflow.v9) o.pre.push(' export-protocol netflow-v9');
     o.pre.push(' transport udp '+(t.netflow.udp||'2055'),' exit','flow monitor NF-MONITOR',' record NF-RECORD',' exporter NF-EXPORTER',' exit');
     if(!col) C.warn('NetFlow: no collector IP. Tick the NetFlow collector role on a server or type the IP.',d.name);
     if(String(t.netflow.port||'').trim()){ var nx=ifx(t.netflow.port); nx.lines.push(' ip flow monitor NF-MONITOR input'); if(t.netflow.both) nx.lines.push(' ip flow monitor NF-MONITOR output'); } else C.warn('NetFlow: choose the interface to monitor.',d.name);

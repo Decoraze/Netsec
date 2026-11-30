@@ -51,7 +51,7 @@ STEPS (everything done in the builder, in order)
   BY HAND: R1 Custom ACL: extended NO-USER-SSH on G0/0/1 in: "deny tcp any 10.10.1.1 22", "permit ip any any" (requirement 3; part 3: on R1, port towards DSW1, packets coming in)
 
 WARNINGS (the builder's Checks tab)
-  none
+  [-] Assumed values still in the configs (enable secret). Change them in "Names and secrets" if the paper gives its own.
 
 ===== SW1 (access switch)
 enable
@@ -168,6 +168,7 @@ ip dhcp pool VLAN20-POOL
 ip route 192.168.10.0 255.255.255.0 10.10.1.2
 ip route 192.168.20.0 255.255.255.0 10.10.1.2
 username netadmin privilege 15 secret Adm1n-Pa55
+enable secret Cisco123
 ip domain name ict2217.lab
 crypto key generate rsa modulus 2048
 ip ssh version 2

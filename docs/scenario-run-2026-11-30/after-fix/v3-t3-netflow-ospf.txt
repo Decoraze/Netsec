@@ -15,7 +15,7 @@ STEPS (everything done in the builder, in order)
   CABLE DSW2 G1/0/3 - PC-C NIC
   RANGE DSW1 G1/0/2-12 = VLAN 10
   RANGE DSW2 G1/0/2-12 = VLAN 20
-  QUESTION pasted. Builder ticked: DSW1: ports G1/0/2 - 12 = VLAN 10 (already set) | DSW2: ports G1/0/2 - 12 = VLAN 20 (already set) | R1 = DHCP server
+  QUESTION pasted. Builder ticked: DSW1: ports G1/0/2 - 12 = VLAN 10 (already set) | DSW2: ports G1/0/2 - 12 = VLAN 20 (already set) | R1: NetFlow export source G0/0/0 | R1 = DHCP server
     hint: Syslog / NTP / NetFlow / views / privilege / VRF mentioned: tick them under Topic 3 on the device.
   TABLE ok  | R1 | G0/0/0 | 10.8.1.1 | 255.255.255.252 | - | - |  ->  R1 G0/0/0 = 10.8.1.1/30
   TABLE ok  | R1 | G0/0/1 | 10.8.2.1 | 255.255.255.252 | - | - |  ->  R1 G0/0/1 = 10.8.2.1/30
@@ -126,6 +126,7 @@ flow record NF-RECORD
  exit
 flow exporter NF-EXPORTER
  destination 192.168.20.50
+ source GigabitEthernet0/0/0
  export-protocol netflow-v9
  transport udp 2055
  exit

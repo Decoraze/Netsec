@@ -114,6 +114,7 @@ ip dhcp pool VLAN40-POOL
  dns-server 8.8.8.8
  exit
 username sysadmin privilege 15 secret Sys-Adm1n-22
+enable secret Pr1v-Pa55
 ip domain name sit.lab
 crypto key generate rsa modulus 2048
 ip ssh version 2

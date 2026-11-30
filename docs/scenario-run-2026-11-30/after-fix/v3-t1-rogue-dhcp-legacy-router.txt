@@ -13,7 +13,7 @@ STEPS (everything done in the builder, in order)
   BY HAND: Cable VLAN boxes: R1 G0/0/0 - SW1 G1/0/23 = VLAN 10, R1 G0/0/1 - SW1 G1/0/24 = VLAN 20 (part 4)
   RANGE SW1 G1/0/1-10 = VLAN 10
   RANGE SW1 G1/0/11-20 = VLAN 20
-  QUESTION pasted. Builder ticked: Rack 3D → Appendix A set | SW1: ports G1/0/1 - 10 = VLAN 10 (already set) | SW1: ports G1/0/11 - 20 = VLAN 20 (already set) | SW1 / VLAN 10 → Rogue DHCP
+  QUESTION pasted. Builder ticked: Rack 3D → Appendix A set | SW1: ports G1/0/1 - 10 = VLAN 10 (already set) | SW1: ports G1/0/11 - 20 = VLAN 20 (already set) | SW1: option 82 kept; the relay trusts it (ip dhcp relay information trust-all) | SW1 / VLAN 10 → Rogue DHCP
   TABLE ok  | R1 | G0/0/0 | 192.168.10.254 | 255.255.255.0 | - | - |  ->  R1 G0/0/0 = 192.168.10.254/24
   TABLE ok  | R1 | G0/0/1 | 192.168.20.254 | 255.255.255.0 | - | - |  ->  R1 G0/0/1 = 192.168.20.254/24
   TABLE ok  | PC-A | NIC | DHCP | DHCP | 192.168.10.254 | 8.8.8.8 |  ->  PC-A: DHCP client (VLAN 10 on DHCP)
@@ -37,7 +37,6 @@ vlan 20
  exit
 ip dhcp snooping
 ip dhcp snooping vlan 10
-no ip dhcp snooping information option
 interface GigabitEthernet1/0/23
  switchport mode access
  switchport access vlan 10
@@ -68,6 +67,7 @@ end
 enable
 configure terminal
 hostname R1
+ip dhcp relay information trust-all
 interface GigabitEthernet0/0/0
  ip address 192.168.10.254 255.255.255.0
  no shutdown

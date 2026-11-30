@@ -64,3 +64,11 @@
 - Warning when an NTP client authenticates to a device that has no NTP key.
 - Regression: all older scripts, the ten past papers and Paper D unchanged.
 - Notes PDF: new section E with by-hand blocks for Topic 3 extras, Option 82 on the relay, per-range port security, STP extras, ACL edits / time ranges / object groups, NAT without overload and L3 EtherChannel.
+
+## Small additions (22:50)
+- Switch option "Option 82": keep it on the snooping switch and trust it on the relay (`ip dhcp relay information trust-all` on the first L3 device of each snooped VLAN, Lab 1.5 notes). Set by the paste from "must go on adding its own information".
+- Switch option "STP priority number" (`spanning-tree vlan ... priority N`, multiple of 4096). Set by the paste from "bridge priority 4096".
+- R2 tick "NAT without overload". Set by the paste from "one host per public address" / "not shared".
+- NetFlow "Exporter source interface" (` source <port>` in the exporter). Set by the paste from "exports ... carry the address of R1 G0/0/0 as their source".
+- Notes PDF: a one-page "Quick notes" at the top (order of work, paper wording → where in the tool, traps).
+- Regression: older scripts, PY1-PY10 photos, Paper D, Sets 1-5 scripts: device configs unchanged except the intended management-VLAN fix (r4) and test text with interface PAT (rb).

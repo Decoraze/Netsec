@@ -13,7 +13,7 @@ STEPS (everything done in the builder, in order)
   CABLE SW1 G1/0/11 - PC-B NIC
   RANGE SW1 G1/0/1-10 = VLAN 10
   RANGE SW1 G1/0/11-20 = VLAN 20
-  QUESTION pasted. Builder ticked: Rack 1C → Appendix A set | SW1: ports G1/0/1 - 10 = VLAN 10 (already set) | SW1: ports G1/0/11 - 20 = VLAN 20 (already set) | R1 = DHCP server | SW1: auto-recover after 30 s | SW1 / VLAN 10 → DHCP starvation
+  QUESTION pasted. Builder ticked: Rack 1C → Appendix A set | SW1: ports G1/0/1 - 10 = VLAN 10 (already set) | SW1: ports G1/0/11 - 20 = VLAN 20 (already set) | SW1: option 82 kept; the relay trusts it (ip dhcp relay information trust-all) | R1 = DHCP server | SW1: auto-recover after 30 s | SW1 / VLAN 10 → DHCP starvation
   TABLE ok  | R1 | G0/0/1 | 10.10.10.1 | 255.255.255.252 | - | - |  ->  R1 G0/0/1 = 10.10.10.1/30
   TABLE ok  | DSW1 | G1/0/24 | Suitable IP | Suitable Mask | - | - |  ->  DSW1 G1/0/24: filled in automatically (suitable IP)
   TABLE ok  | DSW1 | VLAN 10 | 192.168.10.254 | 255.255.255.0 | - | - |  ->  DSW1 VLAN 10 interface = 192.168.10.254/24 (the gateway of VLAN 10)
@@ -42,7 +42,6 @@ vlan 20
  exit
 ip dhcp snooping
 ip dhcp snooping vlan 10
-no ip dhcp snooping information option
 ip dhcp snooping verify mac-address
 errdisable recovery cause dhcp-rate-limit
 errdisable recovery interval 30
@@ -73,6 +72,7 @@ enable
 configure terminal
 hostname DSW1
 ip routing
+ip dhcp relay information trust-all
 vlan 10
  name VLAN10
  exit

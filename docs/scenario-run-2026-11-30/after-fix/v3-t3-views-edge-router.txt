@@ -114,6 +114,7 @@ ntp server 0.sg.pool.ntp.org
 line vty 0 15
  transport input ssh
  exit
+aaa authorization exec default local
 ip access-list extended NO-SSH-IN
  deny tcp any host 172.17.9.13 eq 22
  permit ip any any

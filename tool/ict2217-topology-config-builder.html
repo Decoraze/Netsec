@@ -386,12 +386,12 @@ function t3def(){ return {
   view:{on:false,name:'SHOWVIEW',pass:'viewpass',cmds:'all show\nping',user:'',userPass:'',superOn:false,superName:'ALLVIEWS',superPass:'superpass'},
   ntp:{mode:'off',stratum:'3',auth:true,upKey:false,server:'',serveOnly:false,serveNet:''},
   syslog:{on:false,level:'informational',ts:false,server:'',src:''},
-  netflow:{on:false,port:'',both:false,tos:false,ifin:false,collector:'',udp:'2055',v9:true},
+  netflow:{on:false,port:'',both:false,tos:false,ifin:false,collector:'',udp:'2055',v9:true,src:''},
   vrf:{on:false,port:'',ip:'',svc:false} }; }
 function rangeDef(){ return {ports:'',vlan:'',d:{mac:false,dtp:false,bpdu:false,starv:false,rogue:false,dai:false,ipsg:false,ipsgm:false}}; }
 function cfgDef(type){
-  if(type==='l2sw'||type==='l3sw') return {ranges:[],psMax:'',psViol:'shutdown',psSticky:false,starvRate:'10',daiRate:'',snoopMac:false,errSec:'',dtag:false,nativeVlan:'',rootGuard:false,stpRoot:false,unusedShut:false,unusedVlan:'',staticHosts:[],mgmtVlan:'',mgmtIp:'',dhcpServer:false,ecMode:'active',spanSrc:'',spanDst:'',acls:[],extra:'',t3:t3def()};
-  if(type==='router') return {noNat:false,dhcpServer:false,smurf:false,antiSpoof:false,edgeIn:false,bogonIn:false,patIf:false,acls:[],extra:'',t3:t3def()};
+  if(type==='l2sw'||type==='l3sw') return {ranges:[],psMax:'',psViol:'shutdown',psSticky:false,starvRate:'10',daiRate:'',snoopMac:false,errSec:'',dtag:false,nativeVlan:'',rootGuard:false,stpRoot:false,unusedShut:false,unusedVlan:'',staticHosts:[],mgmtVlan:'',mgmtIp:'',dhcpServer:false,ecMode:'active',opt82:'switch',stpPrio:'',spanSrc:'',spanDst:'',acls:[],extra:'',t3:t3def()};
+  if(type==='router') return {noNat:false,natNoOverload:false,dhcpServer:false,smurf:false,antiSpoof:false,edgeIn:false,bogonIn:false,patIf:false,acls:[],extra:'',t3:t3def()};
   if(type==='fw') return {zones:{},https:false,icmp:'auto',slow:false,syn:false,idle:false,intercept:false,scan:false,shun:false,sameSec:false,synMax:'50',synPer:'5',connMax:'100',connPer:'5',idleT:'0:05:00',acls:[],extra:'',t3:t3def()};
   if(type==='pc'||type==='server'||type==='attacker') return {roles:{dhcp:false,tacacs:false,radius:false,web:false,dns:false,syslog:false,ntp:false,netflow:false,jump:false},webPublic:true,mode:'auto'};
   return {}; }
@@ -767,7 +767,7 @@ function t3ios(C,d){ var st=C.st, S=st.secrets, KID=(/^\d{1,10}$/.test(String(st
   if(t.netflow.on){ o.any=true; var col=srvIp(C,d,'netflow',t.netflow.collector);
     o.pre.push('flow record NF-RECORD',' match ipv4 source address',' match ipv4 destination address',' match transport source-port',' match transport destination-port',' match ipv4 protocol');
     if(t.netflow.tos) o.pre.push(' match ipv4 tos'); if(t.netflow.ifin) o.pre.push(' match interface input');
-    o.pre.push(' collect counter bytes'+((swv&&!C.pt)?' long':''),' collect counter packets'+((swv&&!C.pt)?' long':''),' exit','flow exporter NF-EXPORTER',' destination '+(col||'<COLLECTOR_IP>')); if(t.netflow.v9) o.pre.push(' export-protocol netflow-v9');
+    o.pre.push(' collect counter bytes'+((swv&&!C.pt)?' long':''),' collect counter packets'+((swv&&!C.pt)?' long':''),' exit','flow exporter NF-EXPORTER',' destination '+(col||'<COLLECTOR_IP>')); if(String(t.netflow.src||'').trim()) o.pre.push(' source '+expandPort(String(t.netflow.src).trim())); if(t.netflow.v9) o.pre.push(' export-protocol netflow-v9');
     o.pre.push(' transport udp '+(t.netflow.udp||'2055'),' exit','flow monitor NF-MONITOR',' record NF-RECORD',' exporter NF-EXPORTER',' exit');
     if(!col) C.warn('NetFlow: no collector IP. Tick the NetFlow collector role on a server or type the IP.',d.name);
     if(String(t.netflow.port||'').trim()){ var nx=ifx(t.netflow.port); nx.lines.push(' ip flow monitor NF-MONITOR input'); if(t.netflow.both) nx.lines.push(' ip flow monitor NF-MONITOR output'); } else C.warn('NetFlow: choose the interface to monitor.',d.name);
@@ -884,6 +884,9 @@ function generate(C){
   var st=C.st, D=C.D, pt=C.pt, S=st.secrets, met=pt?' 1':'';
   dhcpPlan(C);
   var T3={}; st.devices.forEach(function(d){ if(d.type==='router'||isSwitch(d)) T3[d.id]=t3ios(C,d); });
+  /* Option 82 fixed on the relay (Lab 1.5 notes p17): the snooping switch keeps adding option 82, and the first L3 device of each snooped VLAN trusts it */
+  var relayTrust={}; st.devices.forEach(function(d){ if(!isSwitch(d)||d.cfg.opt82!=='relay') return; var sv=uniq((C.ranges[d.id]||[]).filter(function(x){ var q=x.r.d; return q.starv||q.rogue||q.dai||q.ipsg||q.ipsgm; }).map(function(x){return x.vlan;}));
+    C.segs.forEach(function(s){ if(s.kind!=='vlan'||sv.indexOf(String(s.vlan))<0) return; s.members.forEach(function(m){ if((m.kind==='svi'||m.kind==='l3')&&(m.d.type==='l3sw'||m.d.type==='router')) relayTrust[m.d.id]=1; }); }); });
   function byPort(a,b){ return portSort(a.port,b.port); }
   function Cfg(d){ return {d:d,name:d.name,type:d.type,L:[],ver:[],part2:[],role:'',noted:{}}; }
   function A(K,s,why,quiet){ var o={s:s}; if(/\s!PT\s*$/.test(s)) o.pt=true; if(why){ o.auto=why; if(!quiet&&!K.noted[why]){ K.noted[why]=1; C.note(K.name,s.replace(/\s+!PT\s*$/,'').trim(),why); } } K.L.push(o); }
@@ -983,6 +986,7 @@ function generate(C){
     K.role=isL3?'L3 distribution switch':(transit?'plain L2 switch on a shared segment':(rs.length?'access switch':'L2 switch'));
     A(K,'enable'); A(K,'configure terminal'); A(K,'hostname '+d.name);
     if(routes3) A(K,'ip routing');
+    if(relayTrust[d.id]) A(K,'ip dhcp relay information trust-all','The access switch keeps option 82 (the paper asks for it), so this relay must trust DHCP messages that carry it (Lab 1.5 notes)');
     var stp=(C.red&&trunks.length>0)||anyD('bpdu');
     if(stp) A(K,'spanning-tree mode rapid-pvst');
     vl.forEach(function(v){ A(K,'vlan '+v); A(K,' name VLAN'+v); A(K,' exit'); });
@@ -991,7 +995,9 @@ function generate(C){
     if(comp.dtag) A(K,'vlan dot1q tag native',!cfg.dtag?'Double tagging defence is ticked on another switch of this trunk group; it must match on both ends':null);
     var l3s=comp.sw.filter(function(x){return x.type==='l3sw';}).sort(nameSort), pvl=allowed.filter(function(v){return v!==NAT&&v!=='1';});
     var rootAuto=isL3&&C.red&&trunks.length&&pvl.length, rootV=pvl.length?pvl:['1'];
-    if(cfg.stpRoot) A(K,'spanning-tree vlan '+rootV.join(',')+' root primary');
+    var prio=String(cfg.stpPrio||'').trim(); if(prio&&(!/^\d+$/.test(prio)||+prio%4096!==0||+prio>61440)){ C.warn(d.name+': STP priority "'+prio+'" must be a multiple of 4096 from 0 to 61440 (e.g. 4096, 8192, 24576). It is left out.',d.name); prio=''; }
+    if(prio) A(K,'spanning-tree vlan '+(pvl.length?pvl:['1']).join(',')+' priority '+prio,'The paper gives a bridge priority number: lower wins the root election (root primary would pick 24576 or less by itself)');
+    else if(cfg.stpRoot) A(K,'spanning-tree vlan '+rootV.join(',')+' root primary');
     else if(rootAuto) A(K,'spanning-tree vlan '+pvl.join(',')+' root '+(l3s[0]===d?'primary':'secondary'));
     else if(cfg.rootGuard&&!comp.sw.some(function(x){return x.cfg.stpRoot;})) A(K,'spanning-tree vlan '+rootV.join(',')+' root primary','Root guard blocks a port that hears a better root. This switch must therefore be the root itself, or its own downlinks would be blocked');
     var hsrpSegs=C.segs.filter(function(s){return s.hsrp&&s.members.some(function(m){return m.d===d&&m.kind==='svi';});});
@@ -1002,7 +1008,7 @@ function generate(C){
     var svTrack=[]; if(isL3&&st.opts.track){ var upSeg=null; routed.forEach(function(e){ var s0=C.segOf[d.id+'|'+e.port]; if(s0&&s0.shsrp&&s0.shsrp.act.key===d.id+'|'+e.port) upSeg=s0; });
       if(upSeg) hsrpSegs.filter(active).filter(function(s1){ /* only VLANs whose SVI can really go down: not carried on a trunk to the other L3 switch */ return !C.CE.some(function(p){ var me=p[0].d===d?p[0]:(p[1].d===d?p[1]:null), ot=me===p[0]?p[1]:p[0]; return me&&ot.d.type==='l3sw'&&me.role==='trunk'&&ot.role==='trunk'; }); }).forEach(function(s1,i){ var n=i+2; A(K,'track '+n+' interface Vlan'+s1.vlan+' line-protocol','If a cable to the access switch is pulled, this switch loses VLAN '+s1.vlan+'. Tracking it lowers this switch\'s uplink priority so the other L3 switch takes over the uplink address and the replies follow.'); A(K,' exit'); svTrack.push(n); }); }
     if(snoopV.length){ var sw=(anyD('dai')||anyD('ipsg')||anyD('ipsgm'))&&!(anyD('starv')||anyD('rogue'))?'DAI and IP Source Guard check packets against the DHCP snooping table, so snooping must be on for the same VLAN':null;
-      A(K,'ip dhcp snooping',sw); A(K,'ip dhcp snooping vlan '+snoopV.join(','),sw,true); A(K,'no ip dhcp snooping information option','Stops option 82 being added, which would make the DHCP relay drop the requests'); if(cfg.snoopMac) A(K,'ip dhcp snooping verify mac-address'); K.ver.push('show ip dhcp snooping','show ip dhcp snooping binding'); }
+      A(K,'ip dhcp snooping',sw); A(K,'ip dhcp snooping vlan '+snoopV.join(','),sw,true); if(cfg.opt82!=='relay') A(K,'no ip dhcp snooping information option','Stops option 82 being added, which would make the DHCP relay drop the requests'); else C.note(d.name,'(option 82 kept)','The paper wants option 82 kept on this switch: the relay trusts it instead (ip dhcp relay information trust-all on the gateway)'); if(cfg.snoopMac) A(K,'ip dhcp snooping verify mac-address'); K.ver.push('show ip dhcp snooping','show ip dhcp snooping binding'); }
     if(daiV.length){ A(K,'ip arp inspection vlan '+daiV.join(',')); K.ver.push('show ip arp inspection vlan '+daiV.join(',')); }
     var sh=(cfg.staticHosts||[]).filter(function(h){return ip2n(h.ip)!==null&&String(h.mac||'').trim();});
     var shD=sh.filter(function(h){return daiV.indexOf(String(h.vlan))>=0;});
@@ -1080,6 +1086,7 @@ function generate(C){
     K.role=isEdge?'edge router (ISP link, NAT)':(cfg.dhcpServer?'internal router, DHCP server':'internal router');
     A(K,'enable'); A(K,'configure terminal'); A(K,'hostname '+d.name);
     if(!C.pt&&mem.some(function(m){return m.port==='GigabitEthernet0/1/1';})) C.warn(d.name+' G0/1/1 is cabled. On the SSNL lab routers G0/1/1 is the lab management port: move this cable to G0/0/1 on the canvas (and on the rack) unless the examiner says otherwise.',d.name);
+    if(relayTrust[d.id]) A(K,'ip dhcp relay information trust-all','The access switch keeps option 82 (the paper asks for it), so this router must trust DHCP messages that carry it (Lab 1.5 notes)');
     var poolOk=!!(A0.pub&&A0.pool1&&A0.pool2)&&!cfg.patIf, pubNet=A0.pub, statUsed={};
     var inPubN=function(n){ return pubNet&&n!==null&&n>=pubNet.netn&&n<=pubNet.bcn; };
     /* inside subnets that already use public addresses (e.g. PC-C on a public /30): kept out of NAT and out of the pool */
@@ -1129,7 +1136,7 @@ function generate(C){
     if(isEdge&&cfg.noNat) C.note(K.name,'no ip nat lines','"No NAT" is ticked: inside hosts use public addresses, routed by '+K.name+' (the ISP routes the public block to it)');
     if(isEdge&&!cfg.noNat){ var wm=mem.filter(function(m){return m.seg.kind==='wan';})[0];
       var ins=insideFor(d); if(ins.length){ A(K,'ip access-list standard NAT-INSIDE'); ins.filter(function(s){ return pubSegs.indexOf(s)<0; }).forEach(function(s){ A(K,' permit '+s.net.net+' '+s.net.wc); }); A(K,' exit');
-        if(poolOk){ C.poolOut={p1:pool1,p2:pool2}; A(K,'ip nat pool PUBLIC '+pool1+' '+pool2+' netmask '+(pubNet?pubNet.mask:'255.255.255.248')); A(K,'ip nat inside source list NAT-INSIDE pool PUBLIC overload'); }
+        if(poolOk){ C.poolOut={p1:pool1,p2:pool2}; A(K,'ip nat pool PUBLIC '+pool1+' '+pool2+' netmask '+(pubNet?pubNet.mask:'255.255.255.248')); A(K,'ip nat inside source list NAT-INSIDE pool PUBLIC'+(cfg.natNoOverload?'':' overload'),cfg.natNoOverload?'No overload: each inside host takes a whole public address (the paper asks for one host per address). Only as many hosts as the pool has addresses get out at the same time':null); }
         else if(wm){ A(K,'ip nat inside source list NAT-INSIDE interface '+wm.port+' overload'); C.patIfOut=K.name;
           if(!cfg.patIf&&!C.pt) C.warn(d.name+': no public address block is known, so NAT falls back to PAT on '+shortPort(wm.port)+'. On the SSNL racks that reaches the ISP but not 8.8.8.8 (the ISP only carries the public block). Set the rack in step 3 (Appendix A) or type the public block, so the public pool is used.',d.name); }
         C.note(K.name,'NAT-INSIDE + PUBLIC pool (overload)','Inside hosts reach the Internet through '+K.name+'. Every inside subnet is in NAT-INSIDE; the pool is the Appendix A public block'); }
@@ -1463,6 +1470,18 @@ function detect(st,raw){ var acts=[], hints=[], t=String(raw||'').replace(/[–�
     if(!sws.length){ how='guess'; var lb2=lastBefore(rStart,isSwitch)||only(st.devices.filter(function(d){return d.type==='l2sw';})); if(lb2) sws=[lb2]; }
     addRange(sws,m[1],m[3],how); used.push([rStart,rEnd]);
     if(rr.lastIndex>rEnd+6) rr.lastIndex=rEnd+6; }
+
+  // Option 82 kept on the snooping switch ("SW1 must go on adding its own information ... do not turn this off"): fix it on the relay
+  t.split(/(?<=\.)\s+/).forEach(function(se){ if(!/(?:go\s+on|keep|continue)\s+(?:adding|inserting|to\s+add|to\s+insert)[^.]{0,40}(?:own\s+information|option\s*82|information)|option\s*82[^.]{0,40}(?:must\s+not|should\s+not|do\s+not)\s+(?:be\s+)?(?:turn|disabl|remov|switch)/i.test(se)) return;
+    var sw=null; swM.forEach(function(x){ if(!sw&&se.indexOf(x.d.name)>=0) sw=x.d; }); if(!sw) sw=only(st.devices.filter(function(d){ return d.type==='l2sw'&&(d.cfg.ranges||[]).length; }));
+    if(sw) tick(sw.cfg,'opt82','relay',sw.name+': option 82 kept; the relay trusts it (ip dhcp relay information trust-all)'); else hints.push('Option 82 must stay on the access switch: set "Option 82" to "keep it" in that switch\'s options.'); });
+  // NAT without overload ("one host per public address", "an address is not shared")
+  if(/one\s+(?:inside\s+)?(?:host|user|pc)\s+per\s+(?:public\s+)?(?:ip\s+)?address|address\s+is\s+not\s+shared|without\s+(?:overload|port\s+address\s+translation|pat)\b/i.test(t)){ var Rno=C.edges.filter(function(d){return d.type==='router';})[0]||only(st.devices.filter(function(d){return d.type==='router';})); if(Rno) tick(Rno.cfg,'natNoOverload',true,Rno.name+' → NAT without overload (one host per public address)'); else hints.push('NAT without overload: tick it on the edge router.'); }
+  // STP bridge priority ("DSW1 must be the root bridge ... with bridge priority 4096")
+  (function(){ var re9=/[^.]*?(?:bridge\s+)?priority\s+(\d{1,5})[^.]*/gi, pm=null, x9; while((x9=re9.exec(t))){ if(/root|spanning|stp|bridge/i.test(x9[0])&&!/hsrp|standby|active\s+gateway/i.test(x9[0])){ pm=x9; break; } } if(!pm) return; var d0=null; swM.forEach(function(x){ if(!d0&&pm[0].indexOf(x.d.name)>=0) d0=x.d; }); if(d0) tick(d0.cfg,'stpPrio',pm[1],d0.name+': STP priority '+pm[1]); else hints.push('STP priority '+pm[1]+': type it in the root switch\'s "STP priority number" box.'); })();
+  // NetFlow export source ("the exports of R1 must carry the address of R1 G0/0/0 as their source")
+  (function(){ var nm=/[^.]*(?:export|netflow|flow)[^.]*?(?:source|from)[^.]*/i.exec(t); if(!nm) return; var pm2=nm[0].match(/\b(G(?:i(?:gabitEthernet)?)?\s?\d+\/\d+\/\d+)\b/i); if(!pm2) return; var dn=null; st.devices.forEach(function(d){ if(!dn&&(d.type==='router'||isSwitch(d))&&new RegExp('\\b'+esc(d.name)+'\\b').test(nm[0])) dn=d; });
+    if(dn&&dn.cfg.t3&&dn.cfg.t3.netflow){ tick(dn.cfg,'t3.netflow.src',expandPort(pm2[1].replace(/\s/g,'')),dn.name+': NetFlow export source '+pm2[1]); } })();
 
   // NTP key number and key text: "MD5 authentication with key number 5 and key string NTP6E", "key 1 SUPERSECRET"
   t.split(/(?<=\.)\s+/).forEach(function(se){ if(!/\bntp\b|clock|\btime\b/i.test(se)) return; var km=se.match(/\bkey\s*(?:number|id|no\.?)?\s*(\d{1,5})\b(?:,?\s+(?!and\b|with\b|for\b|on\b|to\b|is\b|as\b|the\b|string\b|text\b|md5\b)["']?([A-Za-z0-9!@#$%^&*_\-]{3,})["']?)?/i), ks=se.match(/(?:key\s+string|key\s+text|string|password)\s+(?:of\s+|is\s+)?["']?([A-Za-z0-9!@#$%^&*_\-]{3,})["']?/i);
@@ -1825,6 +1844,7 @@ function swPanel(d){ var isL3=d.type==='l3sw', s='';
   w+=ck('D.cfg.dtag','Double tagging defence (unused native VLAN on all trunks)')+ck('D.cfg.unusedShut','Shut the unused ports')+ck('D.cfg.stpRoot','Make this switch the spanning-tree root')+(isL3?'':ck('D.cfg.rootGuard','Root guard on the downlinks to other L2 switches'));
   w+='<div class="g2">'+tx('D.cfg.nativeVlan','Native VLAN number','999')+tx('D.cfg.unusedVlan','Unused-ports VLAN','999 (100 with double tagging)')+'</div>';
   w+='<div class="g3">'+tx('D.cfg.psMax','Port-security max','blank = 1')+sl('D.cfg.psViol','Violation',[['shutdown','shutdown'],['restrict','restrict'],['protect','protect']])+tx('D.cfg.starvRate','DHCP rate limit')+'</div>'+ck('D.cfg.psSticky','Sticky MAC addresses (port security)')+ck('D.cfg.snoopMac','Snooping: verify the client MAC address');
+  w+='<div class="g2">'+sl('D.cfg.opt82','Option 82 (snooping switch + DHCP relay)',[['switch','turn it off on this switch (usual)'],['relay','keep it; the relay trusts it (paper says keep it)']])+tx('D.cfg.stpPrio','STP priority number','blank = root primary')+'</div>';
   w+='<div class="g2">'+tx('D.cfg.daiRate','ARP rate limit','blank = none')+tx('D.cfg.errSec','Auto-recover after (s)','blank = no')+'</div>';
   w+='<div class="g2">'+sl('D.cfg.ecMode','EtherChannel mode (2+ cables to the same switch)',[['active','LACP active'],['passive','LACP passive'],['desirable','PAgP desirable'],['auto','PAgP auto'],['on','on (no negotiation)'],['none','none: separate trunks']])+'</div>';
   w+='<div class="sub"><b>Hosts with a static IP (for DAI / IP Source Guard)</b>'; (d.cfg.staticHosts||[]).forEach(function(x,i){ var p='D.cfg.staticHosts.'+i; w+='<div class="rng"><div class="g2">'+tx(p+'.ip','IP','10.40.40.50')+tx(p+'.mac','MAC','aabb.cc00.0100')+tx(p+'.vlan','VLAN','40')+tx(p+'.port','Port','G1/0/15')+'</div><button class="sm dng" data-act="delSH:'+i+'">Remove</button></div>'; }); w+='<button class="sm" data-act="addSH">+ Add static host</button></div>';
@@ -1839,7 +1859,7 @@ function swPanel(d){ var isL3=d.type==='l3sw', s='';
   return h; }
 function rtPanel(d){ var edge=R&&R.C&&R.C.edges.indexOf(d)>=0, b='';
   b+='<p class="h">'+(edge?'Edge router: the ISP link (Appendix A), NAT, the web server\'s static NAT and all routes are written automatically.':'Routes are written automatically from the cabling.')+'</p>';
-  b+=ck('S.opts.ospf','Routing by OSPF area 0 (only if the paper asks; no static routes between routers and L3 switches)')+ck('D.cfg.dhcpServer','DHCP server for the PC VLANs')+ck('D.cfg.antiSpoof','Inside users spoofing IPs out to the Internet (ANTI-SPOOF)')+ck('D.cfg.edgeIn','Ping sweep / port scan defence on this router (EDGE-IN)')+ck('D.cfg.bogonIn','Spoofed source addresses arriving from the Internet')+ck('D.cfg.smurf','Smurf attack (no ip directed-broadcast)')+ck('D.cfg.patIf','PAT on the ISP interface address (no public pool)')+ck('D.cfg.noNat','No NAT ("without the use of NAT": inside hosts use the public block)');
+  b+=ck('S.opts.ospf','Routing by OSPF area 0 (only if the paper asks; no static routes between routers and L3 switches)')+ck('D.cfg.dhcpServer','DHCP server for the PC VLANs')+ck('D.cfg.antiSpoof','Inside users spoofing IPs out to the Internet (ANTI-SPOOF)')+ck('D.cfg.edgeIn','Ping sweep / port scan defence on this router (EDGE-IN)')+ck('D.cfg.bogonIn','Spoofed source addresses arriving from the Internet')+ck('D.cfg.smurf','Smurf attack (no ip directed-broadcast)')+ck('D.cfg.patIf','PAT on the ISP interface address (no public pool)')+ck('D.cfg.natNoOverload','NAT without overload (one inside host per public address)')+ck('D.cfg.noNat','No NAT ("without the use of NAT": inside hosts use the public block)');
   b+='<p class="h">Ping sweep / port scan: tick it on the device the question names ("configure security on FW1" = the firewall, not here).</p>';
   return det('rt','Router tasks',true,b); }
 function fwPanel(d){ var zl=R&&R.C?R.C.zlist(d):[], z='<table><tr><th>Port</th><th>To</th><th>nameif</th><th>Level</th></tr>';
@@ -1879,7 +1899,7 @@ function t3Panel(d){ var asa=d.type==='fw', t=d.cfg.t3, a=t.aaa, h='', n=0;
   if(t.syslog.on) s+='<div class="g2">'+sl('D.cfg.t3.syslog.level','Level and above',[['emergencies','0 emergencies'],['alerts','1 alerts'],['critical','2 critical'],['errors','3 errors'],['warnings','4 warnings'],['notifications','5 notifications'],['informational','6 informational'],['debugging','7 debugging']])+tx('D.cfg.t3.syslog.server','Server IP','auto from the server role')+'</div>'+(asa?'':tx('D.cfg.t3.syslog.src','Source interface (optional)','e.g. G0/0/1'))+ck('D.cfg.t3.syslog.ts','Timestamps on log messages');
   s+='</div>';
   if(!asa){ var ports=[]; if(R&&R.C) Object.keys(R.C.mem).forEach(function(k){ if(R.C.mem[k].d===d&&R.C.mem[k].kind!=='mgmt') ports.push(R.C.mem[k].port); });
-    s+='<div class="sub"><b>NetFlow</b>'+ck('D.cfg.t3.netflow.on','Flexible NetFlow on this device'); if(t.netflow.on) s+='<div class="g2">'+sl('D.cfg.t3.netflow.port','Monitored interface',[['','choose…']].concat(ports.map(function(p){return [p,E.shortPort(p)];})))+tx('D.cfg.t3.netflow.udp','Collector UDP port')+'</div>'+tx('D.cfg.t3.netflow.collector','Collector IP','auto from the server role')+ck('D.cfg.t3.netflow.both','Both directions (input + output)')+ck('D.cfg.t3.netflow.tos','Also match ToS')+ck('D.cfg.t3.netflow.ifin','Also match input interface')+ck('D.cfg.t3.netflow.v9','export-protocol netflow-v9'); s+='</div>';
+    s+='<div class="sub"><b>NetFlow</b>'+ck('D.cfg.t3.netflow.on','Flexible NetFlow on this device'); if(t.netflow.on) s+='<div class="g2">'+sl('D.cfg.t3.netflow.port','Monitored interface',[['','choose…']].concat(ports.map(function(p){return [p,E.shortPort(p)];})))+tx('D.cfg.t3.netflow.udp','Collector UDP port')+'</div>'+tx('D.cfg.t3.netflow.collector','Collector IP','auto from the server role')+ck('D.cfg.t3.netflow.both','Both directions (input + output)')+ck('D.cfg.t3.netflow.tos','Also match ToS')+ck('D.cfg.t3.netflow.ifin','Also match input interface')+ck('D.cfg.t3.netflow.v9','export-protocol netflow-v9')+tx('D.cfg.t3.netflow.src','Exporter source interface','blank = none, e.g. G0/0/0'); s+='</div>';
     s+='<div class="sub"><b>Out-of-band management VRF</b>'+ck('D.cfg.t3.vrf.on','Management port in VRF MGMT'); if(t.vrf.on) s+='<div class="g2">'+tx('D.cfg.t3.vrf.port','Management port','G0/0/2')+tx('D.cfg.t3.vrf.ip','IP/prefix','10.99.90.2/24')+'</div>'+ck('D.cfg.t3.vrf.svc','NTP and syslog also go over the VRF')+'<p class="h">The management network does not need to be drawn.</p>'; s+='</div>'; }
   else s+='<p class="h">On the firewall only AAA, SSH, syslog and NTP client are written (ASA syntax).</p>';
   return det('t3','Topic 3: secure management'+(n?' <span class="badge z">'+n+'</span>':''),n>0,s); }

@@ -58,6 +58,7 @@ WARNINGS (the builder's Checks tab)
   [-] More than one device is ticked as DHCP server. R1 is used.
   [R2] R2: inside addresses are in the public block (FW1 129.126.142.25, PC-C 129.126.142.30). Those subnets are left out of NAT-INSIDE and the pool, and are routed as they are. Tick "No NAT" only if the paper says "without the use of NAT".
   [R2] R2: PAT on the ISP interface address is accepted, but on the SSNL racks the ISP only carries the public block to the Internet (seen on rack 1D, 30 Nov). Inside hosts then reach the ISP but not 8.8.8.8. Use it only if the paper asks for it; otherwise leave it unticked so the public pool is used.
+  [-] Assumed values still in the configs (enable secret). Change them in "Names and secrets" if the paper gives its own.
 
 ===== SW1 (access switch)
 enable
@@ -280,6 +281,7 @@ ip route 172.16.1.0 255.255.255.252 10.2.0.1
 ip route 192.168.30.0 255.255.255.0 10.2.0.1
 ip route 192.168.40.128 255.255.255.128 10.2.0.1
 username netadmin privilege 15 secret Rack1C@ssh
+enable secret Cisco123
 ip domain name ict2217.lab
 crypto key generate rsa modulus 2048
 ip ssh version 2

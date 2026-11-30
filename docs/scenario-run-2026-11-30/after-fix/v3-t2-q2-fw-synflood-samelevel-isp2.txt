@@ -12,7 +12,7 @@ STEPS (everything done in the builder, in order)
   CABLE R2 G0/0/1 - FW1 E1/1
   CABLE FW1 E1/2 - PC-B NIC
   CABLE FW1 E1/4 - PC-C NIC
-  QUESTION pasted. Builder ticked: PC-B = web server (reachable from outside) | Appendix A → ISP2 (second ID port) (already set) | Appendix A → ISP2 (second ID port) (already set) | Appendix A → ISP2 (second ID port) (already set) | FW1 → TCP SYN flood defence
+  QUESTION pasted. Builder ticked: R2 → NAT without overload (one host per public address) | PC-B = web server (reachable from outside) | Appendix A → ISP2 (second ID port) (already set) | Appendix A → ISP2 (second ID port) (already set) | Appendix A → ISP2 (second ID port) (already set) | FW1 → TCP SYN flood defence
     hint: Appendix A with no rack named: rack 1C is used. Change it in step 3 if needed.
     hint: Internet access: NAT and routes are written automatically once an ISP is cabled to the edge device.
   TABLE BAD | R2 | G0/0/0 | Refer to Appendix A (ISP2) | Refer to Appendix A | - | - |  ->  R2 ISP2: filled in automatically (Appendix A) — NOT USED: ISP2 has no cable on the canvas. Check the port name against your drawing
@@ -99,7 +99,7 @@ ip access-list standard NAT-INSIDE
  permit 10.20.0.0 0.0.0.3
  exit
 ip nat pool PUBLIC 129.126.142.26 129.126.142.28 netmask 255.255.255.248
-ip nat inside source list NAT-INSIDE pool PUBLIC overload
+ip nat inside source list NAT-INSIDE pool PUBLIC
 ip nat inside source static 10.20.1.80 129.126.142.30
 ip route 0.0.0.0 0.0.0.0 172.17.10.14
 ip route 10.20.1.0 255.255.255.0 10.20.0.2

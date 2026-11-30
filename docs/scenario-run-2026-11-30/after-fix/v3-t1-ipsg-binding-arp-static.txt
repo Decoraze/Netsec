@@ -18,7 +18,7 @@ STEPS (everything done in the builder, in order)
   RANGE SW1 G1/0/1-10 = VLAN 10
   RANGE SW1 G1/0/11-20 = VLAN 20
   RANGE SW2 G1/0/1-8 = VLAN 30
-  QUESTION pasted. Builder ticked: Rack 1C → Appendix A set | SW1: ports G1/0/1 - 10 = VLAN 10 (already set) | SW1: ports G1/0/11 - 20 = VLAN 20 (already set) | SW2: ports G1/0/1 - 8 = VLAN 30 (already set) | R1 = DHCP server | SW1 / VLAN 10 → IP spoofing | SW1 / VLAN 20 → IP spoofing | SW1 / VLAN 10 → IP + MAC spoofing | SW1 / VLAN 20 → IP + MAC spoofing | SW2 / VLAN 30 → ARP poisoning (DAI)
+  QUESTION pasted. Builder ticked: Rack 1C → Appendix A set | SW1: ports G1/0/1 - 10 = VLAN 10 (already set) | SW1: ports G1/0/11 - 20 = VLAN 20 (already set) | SW2: ports G1/0/1 - 8 = VLAN 30 (already set) | SW1: option 82 kept; the relay trusts it (ip dhcp relay information trust-all) | R1 = DHCP server | SW1 / VLAN 10 → IP spoofing | SW1 / VLAN 20 → IP spoofing | SW1 / VLAN 10 → IP + MAC spoofing | SW1 / VLAN 20 → IP + MAC spoofing | SW2 / VLAN 30 → ARP poisoning (DAI)
   TABLE ok  | R1 | G0/0/0 | 172.16.0.1 | 255.255.255.252 | - | - |  ->  R1 G0/0/0 = 172.16.0.1/30
   TABLE ok  | DSW1 | G1/0/23 | 172.16.0.2 | 255.255.255.252 | - | - |  ->  DSW1 G1/0/23 = 172.16.0.2/30
   TABLE ok  | DSW1 | VLAN 10 | 192.168.10.1 | 255.255.255.0 | - | - |  ->  DSW1 VLAN 10 interface = 192.168.10.1/24 (the gateway of VLAN 10)
@@ -54,7 +54,6 @@ vlan 30
  exit
 ip dhcp snooping
 ip dhcp snooping vlan 10,20
-no ip dhcp snooping information option
 ip source binding 00e0.4c68.0b22 vlan 20 192.168.20.5 interface GigabitEthernet1/0/20
 interface GigabitEthernet1/0/24
  switchport mode trunk
@@ -122,6 +121,7 @@ enable
 configure terminal
 hostname DSW1
 ip routing
+ip dhcp relay information trust-all
 vlan 10
  name VLAN10
  exit

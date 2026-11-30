@@ -89,6 +89,7 @@ interface Vlan99
  ip address 10.0.99.2 255.255.255.0
  no shutdown
  exit
+ip default-gateway 10.0.99.1
 username localadmin privilege 15 secret L0cal-Pa55
 enable secret En4ble-2217
 ip domain name netsec.lab
@@ -158,6 +159,10 @@ interface Vlan50
  ip address 10.0.50.1 255.255.255.0
  no shutdown
  exit
+interface Vlan99
+ ip address 10.0.99.1 255.255.255.0
+ no shutdown
+ exit
 ip access-list extended SSH-TO-SW1
  permit tcp host 10.0.20.10 host 10.0.99.2 eq 22
  deny tcp any host 10.0.99.2 eq 22
@@ -193,6 +198,7 @@ ip dhcp pool VLAN20-POOL
 ip route 10.0.10.0 255.255.255.0 10.0.0.2
 ip route 10.0.20.0 255.255.255.0 10.0.0.2
 ip route 10.0.50.0 255.255.255.0 10.0.0.2
+ip route 10.0.99.0 255.255.255.0 10.0.0.2
 end
 -- checks: show ip interface brief | show ip dhcp binding | show ip dhcp pool | show ip route
 

@@ -58,7 +58,8 @@ STEPS (everything done in the builder, in order)
   BY HAND: SW1 Topic 3 NTP: "an NTP client", NTP server IP 192.168.99.2 (DSW1; only one server box), keep "Authenticated (key 1)" (requirement 3)
 
 WARNINGS (the builder's Checks tab)
-  none
+  [DSW1] DSW1 authenticates its NTP server R1 (10.0.1.1) with key 7, but R1 has no key (tick "Authenticated" on its NTP). Without the same key on both, DSW1 never syncs.
+  [DSW2] DSW2 authenticates its NTP server R1 (10.0.2.1) with key 7, but R1 has no key (tick "Authenticated" on its NTP). Without the same key on both, DSW2 never syncs.
 
 ===== SW1 (access switch)
 enable
@@ -95,6 +96,7 @@ interface Vlan99
  ip address 192.168.99.11 255.255.255.0
  no shutdown
  exit
+ip default-gateway 192.168.99.1
 ntp authentication-key 7 md5 NTP-pa55w0rd
 ntp trusted-key 7
 ntp authenticate
@@ -142,6 +144,13 @@ interface Vlan20
  standby 20 ip 192.168.20.1
  standby 20 priority 110
  standby 20 preempt
+ no shutdown
+ exit
+interface Vlan99
+ ip address 192.168.99.2 255.255.255.0
+ standby 99 ip 192.168.99.1
+ standby 99 priority 110
+ standby 99 preempt
  no shutdown
  exit
 ip route 10.0.2.0 255.255.255.252 192.168.10.3
@@ -193,6 +202,12 @@ interface Vlan20
  standby 20 preempt
  no shutdown
  exit
+interface Vlan99
+ ip address 192.168.99.3 255.255.255.0
+ standby 99 ip 192.168.99.1
+ standby 99 preempt
+ no shutdown
+ exit
 ip route 10.0.1.0 255.255.255.252 192.168.10.2
 ip route 10.0.1.0 255.255.255.252 10.0.2.1
 ntp authentication-key 7 md5 NTP-pa55w0rd
@@ -230,6 +245,8 @@ ip route 192.168.10.0 255.255.255.0 10.0.1.2
 ip route 192.168.10.0 255.255.255.0 10.0.2.2
 ip route 192.168.20.0 255.255.255.0 10.0.1.2
 ip route 192.168.20.0 255.255.255.0 10.0.2.2
+ip route 192.168.99.0 255.255.255.0 10.0.1.2
+ip route 192.168.99.0 255.255.255.0 10.0.2.2
 ntp master 4
 end
 -- checks: show ip interface brief | show ip dhcp binding | show ip dhcp pool | show ip route | show ntp status | show ntp associations

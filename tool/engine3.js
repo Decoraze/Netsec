@@ -20,6 +20,9 @@ function generate(C){
   var st=C.st, D=C.D, pt=C.pt, S=st.secrets, met=pt?' 1':'';
   dhcpPlan(C);
   var T3={}; st.devices.forEach(function(d){ if(d.type==='router'||isSwitch(d)) T3[d.id]=t3ios(C,d); });
+  /* Option 82 fixed on the relay (Lab 1.5 notes p17): the snooping switch keeps adding option 82, and the first L3 device of each snooped VLAN trusts it */
+  var relayTrust={}; st.devices.forEach(function(d){ if(!isSwitch(d)||d.cfg.opt82!=='relay') return; var sv=uniq((C.ranges[d.id]||[]).filter(function(x){ var q=x.r.d; return q.starv||q.rogue||q.dai||q.ipsg||q.ipsgm; }).map(function(x){return x.vlan;}));
+    C.segs.forEach(function(s){ if(s.kind!=='vlan'||sv.indexOf(String(s.vlan))<0) return; s.members.forEach(function(m){ if((m.kind==='svi'||m.kind==='l3')&&(m.d.type==='l3sw'||m.d.type==='router')) relayTrust[m.d.id]=1; }); }); });
   function byPort(a,b){ return portSort(a.port,b.port); }
   function Cfg(d){ return {d:d,name:d.name,type:d.type,L:[],ver:[],part2:[],role:'',noted:{}}; }
   function A(K,s,why,quiet){ var o={s:s}; if(/\s!PT\s*$/.test(s)) o.pt=true; if(why){ o.auto=why; if(!quiet&&!K.noted[why]){ K.noted[why]=1; C.note(K.name,s.replace(/\s+!PT\s*$/,'').trim(),why); } } K.L.push(o); }
@@ -119,6 +122,7 @@ function generate(C){
     K.role=isL3?'L3 distribution switch':(transit?'plain L2 switch on a shared segment':(rs.length?'access switch':'L2 switch'));
     A(K,'enable'); A(K,'configure terminal'); A(K,'hostname '+d.name);
     if(routes3) A(K,'ip routing');
+    if(relayTrust[d.id]) A(K,'ip dhcp relay information trust-all','The access switch keeps option 82 (the paper asks for it), so this relay must trust DHCP messages that carry it (Lab 1.5 notes)');
     var stp=(C.red&&trunks.length>0)||anyD('bpdu');
     if(stp) A(K,'spanning-tree mode rapid-pvst');
     vl.forEach(function(v){ A(K,'vlan '+v); A(K,' name VLAN'+v); A(K,' exit'); });
@@ -127,7 +131,9 @@ function generate(C){
     if(comp.dtag) A(K,'vlan dot1q tag native',!cfg.dtag?'Double tagging defence is ticked on another switch of this trunk group; it must match on both ends':null);
     var l3s=comp.sw.filter(function(x){return x.type==='l3sw';}).sort(nameSort), pvl=allowed.filter(function(v){return v!==NAT&&v!=='1';});
     var rootAuto=isL3&&C.red&&trunks.length&&pvl.length, rootV=pvl.length?pvl:['1'];
-    if(cfg.stpRoot) A(K,'spanning-tree vlan '+rootV.join(',')+' root primary');
+    var prio=String(cfg.stpPrio||'').trim(); if(prio&&(!/^\d+$/.test(prio)||+prio%4096!==0||+prio>61440)){ C.warn(d.name+': STP priority "'+prio+'" must be a multiple of 4096 from 0 to 61440 (e.g. 4096, 8192, 24576). It is left out.',d.name); prio=''; }
+    if(prio) A(K,'spanning-tree vlan '+(pvl.length?pvl:['1']).join(',')+' priority '+prio,'The paper gives a bridge priority number: lower wins the root election (root primary would pick 24576 or less by itself)');
+    else if(cfg.stpRoot) A(K,'spanning-tree vlan '+rootV.join(',')+' root primary');
     else if(rootAuto) A(K,'spanning-tree vlan '+pvl.join(',')+' root '+(l3s[0]===d?'primary':'secondary'));
     else if(cfg.rootGuard&&!comp.sw.some(function(x){return x.cfg.stpRoot;})) A(K,'spanning-tree vlan '+rootV.join(',')+' root primary','Root guard blocks a port that hears a better root. This switch must therefore be the root itself, or its own downlinks would be blocked');
     var hsrpSegs=C.segs.filter(function(s){return s.hsrp&&s.members.some(function(m){return m.d===d&&m.kind==='svi';});});
@@ -138,7 +144,7 @@ function generate(C){
     var svTrack=[]; if(isL3&&st.opts.track){ var upSeg=null; routed.forEach(function(e){ var s0=C.segOf[d.id+'|'+e.port]; if(s0&&s0.shsrp&&s0.shsrp.act.key===d.id+'|'+e.port) upSeg=s0; });
       if(upSeg) hsrpSegs.filter(active).filter(function(s1){ /* only VLANs whose SVI can really go down: not carried on a trunk to the other L3 switch */ return !C.CE.some(function(p){ var me=p[0].d===d?p[0]:(p[1].d===d?p[1]:null), ot=me===p[0]?p[1]:p[0]; return me&&ot.d.type==='l3sw'&&me.role==='trunk'&&ot.role==='trunk'; }); }).forEach(function(s1,i){ var n=i+2; A(K,'track '+n+' interface Vlan'+s1.vlan+' line-protocol','If a cable to the access switch is pulled, this switch loses VLAN '+s1.vlan+'. Tracking it lowers this switch\'s uplink priority so the other L3 switch takes over the uplink address and the replies follow.'); A(K,' exit'); svTrack.push(n); }); }
     if(snoopV.length){ var sw=(anyD('dai')||anyD('ipsg')||anyD('ipsgm'))&&!(anyD('starv')||anyD('rogue'))?'DAI and IP Source Guard check packets against the DHCP snooping table, so snooping must be on for the same VLAN':null;
-      A(K,'ip dhcp snooping',sw); A(K,'ip dhcp snooping vlan '+snoopV.join(','),sw,true); A(K,'no ip dhcp snooping information option','Stops option 82 being added, which would make the DHCP relay drop the requests'); if(cfg.snoopMac) A(K,'ip dhcp snooping verify mac-address'); K.ver.push('show ip dhcp snooping','show ip dhcp snooping binding'); }
+      A(K,'ip dhcp snooping',sw); A(K,'ip dhcp snooping vlan '+snoopV.join(','),sw,true); if(cfg.opt82!=='relay') A(K,'no ip dhcp snooping information option','Stops option 82 being added, which would make the DHCP relay drop the requests'); else C.note(d.name,'(option 82 kept)','The paper wants option 82 kept on this switch: the relay trusts it instead (ip dhcp relay information trust-all on the gateway)'); if(cfg.snoopMac) A(K,'ip dhcp snooping verify mac-address'); K.ver.push('show ip dhcp snooping','show ip dhcp snooping binding'); }
     if(daiV.length){ A(K,'ip arp inspection vlan '+daiV.join(',')); K.ver.push('show ip arp inspection vlan '+daiV.join(',')); }
     var sh=(cfg.staticHosts||[]).filter(function(h){return ip2n(h.ip)!==null&&String(h.mac||'').trim();});
     var shD=sh.filter(function(h){return daiV.indexOf(String(h.vlan))>=0;});
@@ -216,6 +222,7 @@ function generate(C){
     K.role=isEdge?'edge router (ISP link, NAT)':(cfg.dhcpServer?'internal router, DHCP server':'internal router');
     A(K,'enable'); A(K,'configure terminal'); A(K,'hostname '+d.name);
     if(!C.pt&&mem.some(function(m){return m.port==='GigabitEthernet0/1/1';})) C.warn(d.name+' G0/1/1 is cabled. On the SSNL lab routers G0/1/1 is the lab management port: move this cable to G0/0/1 on the canvas (and on the rack) unless the examiner says otherwise.',d.name);
+    if(relayTrust[d.id]) A(K,'ip dhcp relay information trust-all','The access switch keeps option 82 (the paper asks for it), so this router must trust DHCP messages that carry it (Lab 1.5 notes)');
     var poolOk=!!(A0.pub&&A0.pool1&&A0.pool2)&&!cfg.patIf, pubNet=A0.pub, statUsed={};
     var inPubN=function(n){ return pubNet&&n!==null&&n>=pubNet.netn&&n<=pubNet.bcn; };
     /* inside subnets that already use public addresses (e.g. PC-C on a public /30): kept out of NAT and out of the pool */
@@ -265,7 +272,7 @@ function generate(C){
     if(isEdge&&cfg.noNat) C.note(K.name,'no ip nat lines','"No NAT" is ticked: inside hosts use public addresses, routed by '+K.name+' (the ISP routes the public block to it)');
     if(isEdge&&!cfg.noNat){ var wm=mem.filter(function(m){return m.seg.kind==='wan';})[0];
       var ins=insideFor(d); if(ins.length){ A(K,'ip access-list standard NAT-INSIDE'); ins.filter(function(s){ return pubSegs.indexOf(s)<0; }).forEach(function(s){ A(K,' permit '+s.net.net+' '+s.net.wc); }); A(K,' exit');
-        if(poolOk){ C.poolOut={p1:pool1,p2:pool2}; A(K,'ip nat pool PUBLIC '+pool1+' '+pool2+' netmask '+(pubNet?pubNet.mask:'255.255.255.248')); A(K,'ip nat inside source list NAT-INSIDE pool PUBLIC overload'); }
+        if(poolOk){ C.poolOut={p1:pool1,p2:pool2}; A(K,'ip nat pool PUBLIC '+pool1+' '+pool2+' netmask '+(pubNet?pubNet.mask:'255.255.255.248')); A(K,'ip nat inside source list NAT-INSIDE pool PUBLIC'+(cfg.natNoOverload?'':' overload'),cfg.natNoOverload?'No overload: each inside host takes a whole public address (the paper asks for one host per address). Only as many hosts as the pool has addresses get out at the same time':null); }
         else if(wm){ A(K,'ip nat inside source list NAT-INSIDE interface '+wm.port+' overload'); C.patIfOut=K.name;
           if(!cfg.patIf&&!C.pt) C.warn(d.name+': no public address block is known, so NAT falls back to PAT on '+shortPort(wm.port)+'. On the SSNL racks that reaches the ISP but not 8.8.8.8 (the ISP only carries the public block). Set the rack in step 3 (Appendix A) or type the public block, so the public pool is used.',d.name); }
         C.note(K.name,'NAT-INSIDE + PUBLIC pool (overload)','Inside hosts reach the Internet through '+K.name+'. Every inside subnet is in NAT-INSIDE; the pool is the Appendix A public block'); }

@@ -93,7 +93,7 @@ function cfgDef(type){
 function fill(o,d){ if(o==null||typeof o!=='object') return JSON.parse(JSON.stringify(d)); Object.keys(d).forEach(function(k){ var dv=d[k];
     if(dv!==null&&typeof dv==='object'&&!Array.isArray(dv)) o[k]=fill(o[k],dv); else if(o[k]===undefined) o[k]=Array.isArray(dv)?[]:dv; }); return o; }
 function newState(){ return {v:3,platform:'real',rack:{mode:'formula',row:1,col:'D',isp:'1',raw:{edge:'',isp:'',pub:'',pool1:'',pool2:'',stat:''}},secrets:JSON.parse(JSON.stringify(SECRETS)),
-  opts:{redundancy:'auto',track:false,seg:'auto',save:false},devices:[],cables:[],vlans:{},addr:{},question:'',table:'',baseline:null,copied:{},nextId:1}; }
+  opts:{redundancy:'auto',track:false,seg:'auto',save:false,ospf:false},devices:[],cables:[],vlans:{},addr:{},question:'',table:'',baseline:null,copied:{},nextId:1}; }
 function normalise(st){ var d=newState(); st=fill(st,d); st.devices.forEach(function(x){ x.cfg=fill(x.cfg,cfgDef(x.type)); if(x.cfg.ranges) x.cfg.ranges.forEach(function(r){ fill(r,rangeDef()); }); }); st.cables.forEach(function(c){ if(!c.mode) c.mode='auto'; if(c.vlan==null) c.vlan=''; }); return st; }
 var PREFIX={router:'R',l2sw:'SW',l3sw:'DSW',fw:'FW',pc:'PC-',server:'Server',isp:'ISP',attacker:'Attacker'};
 function nextName(st,type){ var names={}; st.devices.forEach(function(d){ names[d.name.toLowerCase()]=1; }); var p=PREFIX[type]||'D';
@@ -592,9 +592,15 @@ function generate(C){
       var vi=st.vlans[s.vlan]||{}, dns=String(vi.dns||'').trim(); if(!dns){ var dr=C.roleIp('dns'); if(dr.length&&dr[0].ip) dns=dr[0].ip; }
       A(K,'ip dhcp pool '+(s.vlan?'VLAN'+s.vlan+'-POOL':'LAN'+(i+1)+'-POOL')); A(K,' network '+s.net.net+' '+s.net.mask); if(s.gw) A(K,' default-router '+s.gw); if(dns) A(K,' dns-server '+dns); A(K,' exit'); });
     if(ps.length) K.ver.push('show ip dhcp binding','show ip dhcp pool'); }
-  function routes(K,d){ var r=C.rt[d.id]; if(!r) return; var n=0;
-    if(r.def){ A(K,'ip route 0.0.0.0 0.0.0.0 '+r.def.nh); n++; }
-    r.routes.forEach(function(x){ x.nhs.forEach(function(nh){ A(K,'ip route '+x.net.net+' '+x.net.mask+' '+nh); n++; }); });
+  /* OSPF area 0 (ICT1013 Lab 7b) when the paper asks for it: routers and L3 switches exchange their routes, so the static routes between them are left out.
+     A firewall and the ISP do not speak OSPF here: routes whose next hop is one of those stay static, and a static default route is handed to the others. */
+  function routes(K,d){ var r=C.rt[d.id]; if(!r) return; var n=0, osp=!!st.opts.ospf&&(d.type==='router'||d.type==='l3sw'), isO=function(id){ var x=D[id]; return !!(x&&(x.type==='router'||x.type==='l3sw')); };
+    var keepDef=!!r.def&&(!osp||!!r.def.isp||!isO(r.def.to));
+    if(osp){ var nets=[], pas=[]; r.conn.forEach(function(c){ if(!c.seg.net||c.seg.kind==='wan'||vrfPort(d,c.m.port)) return; if(nets.indexOf(c.seg.net.key)<0){ nets.push(c.seg.net.key); if(nets.length===1) A(K,'router ospf 1'); A(K,' network '+c.seg.net.net+' '+c.seg.net.wc+' area 0'); }
+        var nb=c.seg.rm.some(function(m){ return m.d!==d&&isO(m.d.id); }); if(c.seg.kind==='vlan'||!nb) pas.push(c.m.port); });
+      if(nets.length){ uniq(pas).forEach(function(p){ A(K,' passive-interface '+p,'No OSPF messages towards the PCs, or on a link with no OSPF neighbour'); }); if(keepDef) A(K,' default-information originate','This device holds the static default route; OSPF hands it to the others'); A(K,' exit'); C.note(K.name,'router ospf 1','"Routing by OSPF" is ticked: every connected network is announced in area 0, and no static route is written towards another router or L3 switch'); K.ver.push('show ip ospf neighbor','show ip route ospf'); } }
+    if(keepDef){ A(K,'ip route 0.0.0.0 0.0.0.0 '+r.def.nh); n++; }
+    r.routes.forEach(function(x){ x.nhs.forEach(function(nh,i){ if(osp&&x.hops[i]&&isO(x.hops[i].to)) return; A(K,'ip route '+x.net.net+' '+x.net.mask+' '+nh); n++; }); });
     if(n){ C.note(K.name,n+' static route'+(n>1?'s':''),'One route to every subnet '+K.name+' is not connected to'+(r.def?(r.def.isp?', and a default route to the ISP':', and a default route towards the Internet'):'')+'. Worked out from the cabling'); K.ver.push('show ip route'); } }
   function t3merge(K,t3,port,lines,ipLine){ var x=t3&&t3.ifs[port]; if(!x) return ipLine?lines.concat([ipLine]):lines; x.done=true; return lines.concat(x.first,[x.ip||ipLine].filter(Boolean)); }
   function t3rest(K,t3){ if(!t3) return; Object.keys(t3.ifs).forEach(function(p){ var x=t3.ifs[p]; if(x.done) return; A(K,'interface '+p); if(isSwitch(K.d)&&!x.mgmt&&(x.ip||x.first.length)) A(K,' no switchport'); x.first.forEach(function(l){A(K,l);}); if(x.ip) A(K,x.ip); x.lines.forEach(function(l){A(K,l);}); A(K,' no shutdown'); A(K,' exit'); }); }

@@ -1,0 +1,142 @@
+SCENARIO: c-q1
+TOOL: ict2217-topology-config-builder.html @ fix2 working copy (engine driven by node, not the page)
+
+STEPS (everything done in the builder, in order)
+  DEVICE router R1
+  DEVICE l3sw DSW1
+  DEVICE l2sw SW1
+  DEVICE pc PC-A
+  DEVICE pc PC-B
+  CABLE R1 G0/0/1 - DSW1 G1/0/1
+  CABLE DSW1 G1/0/24 - SW1 G1/0/24
+  CABLE SW1 G1/0/1 - PC-A NIC
+  CABLE SW1 G1/0/23 - PC-B NIC
+  RANGE SW1 G1/0/1-12 = VLAN 10
+  RANGE SW1 G1/0/13-23 = VLAN 20
+  QUESTION pasted. Builder ticked: R1 = DHCP server | SW1: auto-recover after 30 s | SW1 / VLAN 10 → DHCP starvation | SW1 / VLAN 20 → DHCP starvation | SW1 / VLAN 10 → IP + MAC spoofing | SW1 / VLAN 20 → IP + MAC spoofing
+  TABLE BAD | R1     | G0/1      | Suitable IP  | Suitable Mask | -               |  ->  R1 G0/1: filled in automatically (suitable IP) — NOT USED: G0/1 has no cable on the canvas. Check the port name against your drawing
+  TABLE BAD | S3     | G01/0/1   | 192.168.30.1 | /30           | -               |  ->  R1 G1/0/1 = 192.168.30.1/30 — NOT USED: G1/0/1 has no cable on the canvas. Check the port name against your drawing
+  TABLE ok  | PC-A   | -         | DHCP         | /24           | 192.168.10.1    |  ->  PC-A: DHCP client (VLAN 10 on DHCP)
+  TABLE ok  | PC-B   | -         | DHCP         | /24           | 192.168.20.1    |  ->  PC-B: DHCP client (VLAN 20 on DHCP)
+  BY HAND: grid DSW1 G1/0/1 = 192.168.30.1/30
+
+WARNINGS (the builder's Checks tab)
+  none
+
+===== SW1 (access switch)
+enable
+configure terminal
+hostname SW1
+vlan 10
+ name VLAN10
+ exit
+vlan 20
+ name VLAN20
+ exit
+ip dhcp snooping
+ip dhcp snooping vlan 10,20
+no ip dhcp snooping information option
+errdisable recovery cause psecure-violation
+errdisable recovery cause dhcp-rate-limit
+errdisable recovery interval 30
+interface GigabitEthernet1/0/24
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20
+ ip dhcp snooping trust
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/1 - 12
+ switchport mode access
+ switchport access vlan 10
+ spanning-tree portfast
+ switchport port-security
+ ip dhcp snooping limit rate 10
+ ip verify source mac-check
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/13 - 23
+ switchport mode access
+ switchport access vlan 20
+ spanning-tree portfast
+ switchport port-security
+ ip dhcp snooping limit rate 10
+ ip verify source mac-check
+ no shutdown
+ exit
+end
+-- checks: show vlan brief | show interfaces trunk | show ip dhcp snooping | show ip dhcp snooping binding | show interfaces status err-disabled | show ip verify source | show port-security interface GigabitEthernet1/0/1 | show port-security interface GigabitEthernet1/0/13
+
+===== DSW1 (L3 distribution switch)
+enable
+configure terminal
+hostname DSW1
+ip routing
+vlan 10
+ name VLAN10
+ exit
+vlan 20
+ name VLAN20
+ exit
+interface GigabitEthernet1/0/1
+ no switchport
+ ip address 192.168.30.1 255.255.255.252
+ no shutdown
+ exit
+interface GigabitEthernet1/0/24
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20
+ no shutdown
+ exit
+interface Vlan10
+ ip address 192.168.10.1 255.255.255.0
+ ip helper-address 192.168.30.2
+ no shutdown
+ exit
+interface Vlan20
+ ip address 192.168.20.1 255.255.255.0
+ ip helper-address 192.168.30.2
+ no shutdown
+ exit
+end
+-- checks: show vlan brief | show ip interface brief | show interfaces trunk
+
+===== R1 (internal router, DHCP server)
+enable
+configure terminal
+hostname R1
+interface GigabitEthernet0/0/1
+ ip address 192.168.30.2 255.255.255.252
+ no shutdown
+ exit
+ip dhcp excluded-address 192.168.10.1
+ip dhcp pool VLAN10-POOL
+ network 192.168.10.0 255.255.255.0
+ default-router 192.168.10.1
+ exit
+ip dhcp excluded-address 192.168.20.1
+ip dhcp pool VLAN20-POOL
+ network 192.168.20.0 255.255.255.0
+ default-router 192.168.20.1
+ exit
+ip route 192.168.10.0 255.255.255.0 192.168.30.1
+ip route 192.168.20.0 255.255.255.0 192.168.30.1
+end
+-- checks: show ip interface brief | show ip dhcp binding | show ip dhcp pool | show ip route
+
+===== TEST STEPS
+# 1. Cables (before anything else)
+  R1 :: show ip interface brief  => G0/0/1: up / up
+  DSW1 :: show interfaces status | include connected  => G1/0/1, G1/0/24 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors.
+  SW1 :: show interfaces status | include connected  => G1/0/1, G1/0/23, G1/0/24 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors. Check the Vlan column: G1/0/1 = VLAN 10 (PC-A), G1/0/23 = VLAN 20 (PC-B). A PC port still showing VLAN 1 means the paste lost lines: paste that switch's block again.
+# 2. Every link, device to device
+  R1 :: ping 192.168.30.1  => !!!!!  DSW1 G1/0/1
+# 4. PCs (Wi-Fi OFF on every PC that is cabled to the rack)
+  PC on SW1 G1/0/1 (VLAN 10) :: ipconfig /release · ipconfig /renew · ping 192.168.10.1  => an address in 192.168.10.0/24, gateway 192.168.10.1. Replies.
+  PC on SW1 G1/0/13 (VLAN 20) :: ipconfig /release · ipconfig /renew · ping 192.168.20.1  => an address in 192.168.20.0/24, gateway 192.168.20.1. Replies.
+  proof SW1 :: show ip dhcp snooping  => snooping on VLAN 10; rate limit 10 on G1/0/1-12; uplinks trusted
+  proof SW1 :: show ip verify source  => filter type ip-mac on G1/0/1-12, with the PC's leased address
+  proof SW1 :: show port-security interface GigabitEthernet1/0/1  => Port Security Enabled
+  proof SW1 :: show ip dhcp snooping  => snooping on VLAN 20; rate limit 10 on G1/0/13-23; uplinks trusted
+  proof SW1 :: show ip verify source  => filter type ip-mac on G1/0/13-23, with the PC's leased address
+  proof SW1 :: show port-security interface GigabitEthernet1/0/13  => Port Security Enabled
+  proof SW1 :: show errdisable recovery  => the causes you use say Enabled; Timer interval: 30 seconds

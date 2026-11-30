@@ -17,24 +17,80 @@ function detect(st,raw){ var acts=[], hints=[], t=String(raw||'').replace(/[–�
   function tick(obj,path,val,label){ var old=getPath(obj,path); if(old===val){ acts.push({label:label+' (already set)',undo:null}); return; } setPath(obj,path,val); acts.push({label:label,undo:function(){ setPath(obj,path,old); }}); }
   function only(list){ return list.length===1?list[0]:null; }
 
-  var rk=t.match(/rack\s*(?:no\.?|number)?\s*([1-9])\s*([a-f])\b/i);
-  if(rk){ var or=JSON.parse(JSON.stringify(st.rack)); st.rack.mode='formula'; st.rack.row=+rk[1]; st.rack.col=rk[2].toUpperCase(); acts.push({label:'Rack '+rk[1]+rk[2].toUpperCase()+' → Appendix A set',undo:function(){ st.rack=or; }}); }
+  var rk=t.match(/rack\s*(?:no\.?|number)?\s*([1-9])\s*([a-f])(?![\w-])/i);
+  var typedA=st.rack.mode==='raw'&&String((st.rack.raw||{}).edge||'').trim();
+  if(rk&&typedA){ var lbl=rk[1]+rk[2].toUpperCase(); if(+rk[1]!==+st.rack.row||rk[2].toUpperCase()!==String(st.rack.col).toUpperCase()) { var or0=JSON.parse(JSON.stringify(st.rack)); st.rack.row=+rk[1]; st.rack.col=rk[2].toUpperCase(); acts.push({label:'Rack '+lbl+' noted; your typed Appendix A values are kept',undo:function(){ st.rack=or0; }}); }
+    else acts.push({label:'Rack '+lbl+': your typed Appendix A values are kept',undo:null}); }
+  else if(rk){ var or=JSON.parse(JSON.stringify(st.rack)); st.rack.mode='formula'; st.rack.row=+rk[1]; st.rack.col=rk[2].toUpperCase(); acts.push({label:'Rack '+rk[1]+rk[2].toUpperCase()+' → Appendix A set',undo:function(){ st.rack=or; }}); }
   else if(/appendix\s+a/i.test(t)) hints.push('Appendix A with no rack named: rack '+st.rack.row+st.rack.col+' is used. Change it in step 3 if needed.');
 
-  // port ranges "any port G1/0/2-11 ... VLAN 10"
-  var rr=/ports?\s+((?:GigabitEthernet|FastEthernet|Ethernet|Gig|Gi|G|Fa|F|Eth|E)\s?\d+(?:\/\d+)+\s*-\s*(?:[A-Za-z]*\d+\/)*\d+)([^.;]{0,90}?)vlan\s*(\d+)/gi;
-  while((m=rr.exec(t))){ var sw=lastBefore(m.index,isSwitch)||only(st.devices.filter(function(d){return d.type==='l2sw';})); var pr=parseRange(m[1].replace(/\s+/g,''));
-    if(!sw||!pr){ hints.push('Port range '+m[1]+' = VLAN '+m[3]+': add it on the switch by hand.'); continue; }
-    (function(sw,pr,vlan,txt){ var has=(sw.cfg.ranges||[]).some(function(r){ var p2=parseRange(r.ports); return p2&&String(r.vlan)===vlan&&p2.ports.join()===pr.ports.join(); });
+  // port ranges "any port G1/0/2-11 ... VLAN 10". The switch is the one named next to the range: inside "(VLAN 10, SW1 ports ...)",
+  // between the range and its VLAN ("ports X on SW1 (VLAN 10)"), after it in the same sentence ("... (VLAN 20) on access switch SW1"),
+  // or just before it ("On SW1 and on SW2, ports X are in VLAN 10"). Only when none of these is found is the last switch named earlier used.
+  var PRT='(?:GigabitEthernet|FastEthernet|Ethernet|Gig|Gi|G|Fa|F|Eth|E)\\s?\\d+(?:\\/\\d+)+\\s*-\\s*(?:[A-Za-z]*\\d+\\/)*\\d+';
+  var swM=ment.filter(function(x){ return isSwitch(x.d); }), used=[];
+  function sentEnd(pos){ var e=t.slice(pos).search(/\.(?:\s|$)/); return e<0?t.length:pos+e; }
+  function sentStart(pos){ var s0=t.slice(0,pos).search(/\.\s[^.]*$/); return s0<0?0:s0+2; }
+  function addRange(sws,prText,vlan,how){ var pr=parseRange(prText.replace(/\s+/g,'')); if(!pr||!sws.length){ hints.push('Port range '+prText+' = VLAN '+vlan+': add it on the switch by hand.'); return; }
+    sws.forEach(function(sw){ var has=(sw.cfg.ranges||[]).some(function(r){ var p2=parseRange(r.ports); return p2&&String(r.vlan)===vlan&&p2.ports.join()===pr.ports.join(); });
       if(has){ acts.push({label:sw.name+': ports '+shortPort(partsText(pr.parts))+' = VLAN '+vlan+' (already set)',undo:null}); return; }
-      var r=rangeDef(); r.ports=shortPort(partsText(pr.parts)).replace(/\s/g,''); r.vlan=vlan; sw.cfg.ranges.push(r); acts.push({label:sw.name+': ports '+r.ports+' = VLAN '+vlan,undo:function(){ sw.cfg.ranges=sw.cfg.ranges.filter(function(x){return x!==r;}); }}); })(sw,pr,m[3],m[1]);
-    if(rr.lastIndex>m.index+m[1].length+6) rr.lastIndex=m.index+m[1].length+6; }
+      var r=rangeDef(); r.ports=shortPort(partsText(pr.parts)).replace(/\s/g,''); r.vlan=vlan; sw.cfg.ranges.push(r); acts.push({label:sw.name+': ports '+r.ports+' = VLAN '+vlan,undo:function(){ sw.cfg.ranges=sw.cfg.ranges.filter(function(x){return x!==r;}); }});
+      if(how==='guess') hints.push('Ports '+r.ports+' (VLAN '+vlan+') were put on '+sw.name+' because it is the last switch named before them. If the paper means another switch, delete the range there and add it on the right switch.'); }); }
+  // 1) "VLAN 10 (SW1 ports G1/0/1-10)" or "VLAN 10 (SITE-A, ports G1/0/2-12 of DSW1)"
+  var rp1=new RegExp('vlan\\s*(\\d+)\\s*\\(([^()]{0,40}?)\\bports?\\s+('+PRT+')([^()]{0,40})\\)','gi');
+  while((m=rp1.exec(t))){ var a1=m.index, b1=m.index+m[0].length, inP=swM.filter(function(x){ return x.pos>a1&&x.pos<b1; }).map(function(x){return x.d;});
+    var sw1=inP.length?[inP[0]]:[]; if(!sw1.length){ var lb=lastBefore(a1,isSwitch); if(lb) sw1=[lb]; }
+    addRange(sw1,m[3],m[1],inP.length?'named':'guess'); used.push([a1,b1]); }
+  var rr=new RegExp('(?:\\bports?\\s+|\\b(?:or|and)\\s+)('+PRT+')([^.;]{0,90}?)vlan\\s*(\\d+)','gi'), lastC=null;
+  while((m=rr.exec(t))){ var mi=m.index, me=m.index+m[0].length; if(used.some(function(u){ return mi>=u[0]&&mi<u[1]; })) { continue; }
+    var rStart=m.index+m[0].indexOf(m[1]), rEnd=rStart+m[1].length, sws=[], how='named';
+    // a) between the range and its VLAN
+    var mid=swM.filter(function(x){ return x.pos>=rEnd&&x.pos<me; }); if(mid.length) sws=[mid[0].d];
+    // b) after the VLAN, in the same sentence: "on/of (the) (access|distribution) (switch) SWn"
+    if(!sws.length){ var se=sentEnd(me), tail=t.slice(me,se), om=/\b(?:on|of|at)\s+(?:the\s+)?(?:(?:access|distribution|layer\s*3|l3)\s+)?(?:switch\s+)?([A-Za-z][\w-]*)/gi, y;
+      while((y=om.exec(tail))){ var dy=devByName(st,y[1]); if(dy&&isSwitch(dy)){ sws=[dy]; break; } } }
+    // c) just before the range: "On SW1 and on SW2, ports ...", "SW1 ports ...", "any port of SW1 ..."
+    if(!sws.length){ var ss=Math.max(sentStart(rStart),rStart-45), prevEnd=0; used.forEach(function(u){ if(u[1]<=rStart&&u[1]>prevEnd) prevEnd=u[1]; });
+      sws=swM.filter(function(x){ return x.pos>=Math.max(ss,prevEnd)&&x.pos<rStart; }).map(function(x){return x.d;}).filter(function(d,i,a){ return a.indexOf(d)===i; });
+      if(!sws.length&&lastC&&lastC.sent===sentStart(rStart)) sws=lastC.sws.slice();   // "On SW1 and on SW2, ports X are in VLAN 10 and ports Y are in VLAN 20"
+      if(sws.length) lastC={sent:sentStart(rStart),sws:sws}; }
+    if(!sws.length){ how='guess'; var lb2=lastBefore(rStart,isSwitch)||only(st.devices.filter(function(d){return d.type==='l2sw';})); if(lb2) sws=[lb2]; }
+    addRange(sws,m[1],m[3],how); used.push([rStart,rEnd]);
+    if(rr.lastIndex>rEnd+6) rr.lastIndex=rEnd+6; }
+
+  // NTP key number and key text: "MD5 authentication with key number 5 and key string NTP6E", "key 1 SUPERSECRET"
+  t.split(/(?<=\.)\s+/).forEach(function(se){ if(!/\bntp\b|clock|\btime\b/i.test(se)) return; var km=se.match(/\bkey\s*(?:number|id|no\.?)?\s*(\d{1,5})\b(?:,?\s+(?!and\b|with\b|for\b|on\b|to\b|is\b|as\b|the\b|string\b|text\b|md5\b)["']?([A-Za-z0-9!@#$%^&*_\-]{3,})["']?)?/i), ks=se.match(/(?:key\s+string|key\s+text|string|password)\s+(?:of\s+|is\s+)?["']?([A-Za-z0-9!@#$%^&*_\-]{3,})["']?/i);
+    if(km&&String(st.secrets.ntpKeyId||'1')!==km[1]){ var o1=st.secrets.ntpKeyId; st.secrets.ntpKeyId=km[1]; acts.push({label:'NTP key number '+km[1],undo:function(){ st.secrets.ntpKeyId=o1; }}); }
+    var kt=(ks&&ks[1])||(km&&km[2]); if(kt&&st.secrets.ntpKey!==kt){ var o2=st.secrets.ntpKey; st.secrets.ntpKey=kt; acts.push({label:'NTP key text '+kt,undo:function(){ st.secrets.ntpKey=o2; }}); } });
+
+  // DHCP addresses the paper keeps out of the pool: "the addresses 192.168.20.1 to 192.168.20.50 are kept for fixed hosts",
+  // "the first 30 IP addresses of each of these two VLANs are not handed out", ".250 - .254 are excluded"
+  (function(){ var KEEP=/exclud|reserv|\bkept\b|\bkeep\b|not\s+(?:be\s+)?(?:handed|leased|assigned|given|allocated|issued|used)|must\s+not\s+(?:hand|lease|give|assign)|fixed\s+(?:ip\s+)?address|static/i;
+    var sents=t.split(/(?<=\.)\s+(?=[A-Z0-9])/), off=0, prevV=[];
+    function vlansIn(x){ var r=[], y, re=/vlan\s*(\d{1,4})/gi; while((y=re.exec(x))) if(r.indexOf(y[1])<0) r.push(y[1]); return r; }
+    function allV(){ var r=[]; st.devices.forEach(function(d){ (d.cfg.ranges||[]).forEach(function(g){ if(r.indexOf(String(g.vlan))<0) r.push(String(g.vlan)); }); }); return r; }
+    function put(v,item){ var vi=st.vlans[v]=st.vlans[v]||{}, old=vi.excl, cur=String(old||'').split(/[,;]+/).map(function(x){return x.trim();}).filter(Boolean); if(cur.indexOf(item)>=0){ acts.push({label:'VLAN '+v+': DHCP keeps out '+item+' (already set)',undo:null}); return; }
+      cur.push(item); vi.excl=cur.join(', '); acts.push({label:'VLAN '+v+': DHCP keeps out '+item,undo:function(){ if(old===undefined) delete vi.excl; else vi.excl=old; }}); }
+    sents.forEach(function(se){ var vs=vlansIn(se); if(KEEP.test(se)){ var y, rr2=/(\d+\.\d+\.\d+\.\d+)\s*(?:-|to|through|until)\s*(\d+\.\d+\.\d+\.\d+)/gi, hitAny=false;
+        while((y=rr2.exec(se))){ var a=ip2n(y[1]), b=ip2n(y[2]); if(a===null||b===null||b<a||b-a>4096) continue; hitAny=true;
+          var v=null; Object.keys(st.vlans||{}).forEach(function(k){ var g=st.vlans[k]||{}, c=parseCidr(String(g.gw||'')+'/'+String(g.prefix||'')); if(c&&a>=c.netn&&b<=c.bcn) v=k; });
+          if(!v&&vs.length===1) v=vs[0];
+          if(v) put(v,y[1]+'-'+y[2]); else { st.exclPending=(st.exclPending||[]).filter(function(x){ return !(x.a===y[1]&&x.b===y[2]); }); st.exclPending.push({a:y[1],b:y[2]}); acts.push({label:'DHCP keeps out '+y[1]+' - '+y[2]+' (in whichever pool holds them)',undo:null}); } }
+        var fm=se.match(/\b(first|last)\s+(\d{1,4})\s+(?:usable\s+)?(?:ip\s+)?(?:host\s+)?addresses/i);
+        if(fm&&!hitAny){ var tv=vs.length?vs:(/\b(each|every|all|both)\b/i.test(se)?(prevV.length?prevV:allV()):[]); if(!tv.length) tv=allV().length===1?allV():[];
+          if(tv.length) tv.forEach(function(v){ put(v,fm[1].toLowerCase()+' '+fm[2]); }); else hints.push('The paper keeps the '+fm[1].toLowerCase()+' '+fm[2]+' addresses out of DHCP: type "'+fm[1].toLowerCase()+' '+fm[2]+'" in the VLAN\'s "DHCP keep out" box on the Addresses step.'); } }
+      if(vs.length) prevV=vs; });
+  })();
 
   // roles
-  var rd=/([A-Za-z][\w-]*)\s+is\s+to\s+function\s+as\s+(?:an?\s+|the\s+)?dhcp\s+server|dhcp\s+server\s+(?:running\s+|hosted\s+)?(?:at|on)\s+(?:the\s+)?(?:router\s+|server\s+)?([A-Za-z][\w-]*)/gi, seenD={};
-  while((m=rd.exec(t))){ var dd=devByName(st,m[1]||m[2]); if(!dd||seenD[dd.id]) continue; seenD[dd.id]=1; if(dd.type==='router'||dd.type==='l3sw') tick(dd.cfg,'dhcpServer',true,dd.name+' = DHCP server'); else if(isHost(dd)) tick(dd.cfg,'roles.dhcp',true,dd.name+' = DHCP server'); }
+  var rd=/([A-Za-z][\w-]*)\s+(?:is\s+to\s+(?:function|act|serve)|functions|acts|serves|will\s+(?:function|act|serve))\s+as\s+(?:an?\s+|the\s+)?dhcp\s+server|([A-Za-z][\w-]*)\s+is\s+the\s+dhcp\s+server|dhcp\s+server\s+(?:running\s+|hosted\s+)?(?:at|on)\s+(?:the\s+)?(?:router\s+|server\s+)?([A-Za-z][\w-]*)/gi, seenD={};
+  while((m=rd.exec(t))){ var dd=devByName(st,m[1]||m[2]||m[3]); if(!dd||seenD[dd.id]) continue; seenD[dd.id]=1; if(dd.type==='router'||dd.type==='l3sw') tick(dd.cfg,'dhcpServer',true,dd.name+' = DHCP server'); else if(isHost(dd)) tick(dd.cfg,'roles.dhcp',true,dd.name+' = DHCP server'); }
   var rp=/dhcp\s+pools?\s+on\s+(?:the\s+)?(?:router\s+)?([A-Za-z][\w-]*)/gi; while((m=rp.exec(t))){ var dp=devByName(st,m[1]); if(dp&&!seenD[dp.id]&&(dp.type==='router'||dp.type==='l3sw')){ seenD[dp.id]=1; tick(dp.cfg,'dhcpServer',true,dp.name+' = DHCP server'); } }
-  var rv=/recover\w*\s+(?:after|in|within)\s+(\d+)\s*(?:s\b|sec|seconds)/i.exec(t); if(rv){ var swr=anchor(rv.index,isSwitch)||lastBefore(rv.index,isSwitch)||only(st.devices.filter(function(d){return d.type==='l2sw';})); if(swr) tick(swr.cfg,'errSec',String(rv[1]),swr.name+': auto-recover after '+rv[1]+' s'); else hints.push('Auto recovery after '+rv[1]+' s: type '+rv[1]+' in "Auto-recover after (s)" on the switch.'); }
+  var rv=/recover\w*(?:\s+(?:automatically|by\s+itself|itself|on\s+its\s+own|again))?\s+(?:after|in|within)\s+(\d+)\s*(?:s\b|sec|seconds)/i.exec(t); if(rv){ var swr=anchor(rv.index,isSwitch)||lastBefore(rv.index,isSwitch)||only(st.devices.filter(function(d){return d.type==='l2sw';})); if(swr) tick(swr.cfg,'errSec',String(rv[1]),swr.name+': auto-recover after '+rv[1]+' s'); else hints.push('Auto recovery after '+rv[1]+' s: type '+rv[1]+' in "Auto-recover after (s)" on the switch.'); }
+  var rsu=/[^.]*(?:port\s+(?:must|should|is\s+to)\s+(?:stay|remain)\s+(?:up|enabled)|(?:must|should)\s+not\s+(?:be\s+)?shut\s*down|without\s+shutting|port\s+stays\s+up)[^.]*/i.exec(t);
+  if(rsu&&t.split(/\.\s+/).some(function(se){ return se.indexOf(rsu[0].trim().slice(0,30))<0&&/\bmac\b/i.test(se)&&/(?:should|must|will|is\s+to)\s+be\s+shut\s*down|shuts?\s+(?:the\s+)?port\s+down/i.test(se); })){ hints.push('The paper wants some ports shut down and others kept up on a violation. The tool has one port security violation mode per switch: set it for the bigger range, and type the other range\'s "switchport port-security violation ..." line by hand.'); rsu=null; }
+  if(rsu){ var vio=/\blog/i.test(rsu[0])?'restrict':'protect', sws2=anchor(rsu.index,isSwitch)||lastBefore(rsu.index+rsu[0].length,isSwitch)||only(st.devices.filter(function(d){return d.type==='l2sw';}));
+    if(sws2) tick(sws2.cfg,'psViol',vio,sws2.name+': port security violation '+vio+' (port stays up'+(vio==='restrict'?', drop + log':', drop only')+')'); else hints.push('"Port stays up": set port security violation to '+vio+' on the switch.'); }
   var rw=/web\s+server\s+(?:hosted\s+|running\s+)?(?:at|on)\s+(?:the\s+)?([A-Za-z][\w-]*)/gi, seenW={};
   while((m=rw.exec(t))){ var dw=devByName(st,m[1]); if(dw&&isHost(dw)&&!seenW[dw.id]){ seenW[dw.id]=1; tick(dw.cfg,'roles.web',true,dw.name+' = web server (reachable from outside)'); } }
 
@@ -42,6 +98,7 @@ function detect(st,raw){ var acts=[], hints=[], t=String(raw||'').replace(/[–�
   var work=t.toLowerCase(), found=[];
   function scan(re,kind){ var x; re.lastIndex=0; while((x=re.exec(work))){ found.push({pos:x.index,end:x.index+x[0].length,kind:kind}); work=work.slice(0,x.index)+new Array(x[0].length+1).join('#')+work.slice(x.index+x[0].length); } }
   scan(/ip\s+(?:add\w*\s+)?and\s+mac\s+(?:add\w*\s+)?spoof\w*|mac\s+(?:add\w*\s+)?and\s+ip\s+(?:add\w*\s+)?spoof\w*|mac\s+(?:add\w*\s+)?spoof\w*/g,'ipsgm');
+  scan(/spoof\w*\s+(?:source\s+)?(?:ip\s+)?add\w*[^.#]{0,40}?from\s+the\s+internet|(?:ip\s+)?(?:add\w*\s+)?spoof\w*[^.#]{0,60}?from\s+the\s+internet/g,'spoofin');
   scan(/ip\s+(?:add\w*\s+)?spoof\w*[^.#]{0,60}?to\s+the\s+internet/g,'spoofout');
   scan(/spoof\w*\s+ip\s+add\w*[^.#]{0,40}?to\s+the\s+internet/g,'spoofout');
   scan(/without\s+(?:the\s+)?(?:use\s+of\s+)?nat\b|no\s+nat\s+is\s+(?:used|allowed)/g,'nonat'); scan(/\bisp\s*2\b/g,'isp2');
@@ -64,6 +121,7 @@ function detect(st,raw){ var acts=[], hints=[], t=String(raw||'').replace(/[–�
       if(ar) tick(ar.cfg,'edgeIn',true,ar.name+' → Ping sweep / port scan (EDGE-IN)'); else if(F2) tick(F2.cfg,'scan',true,F2.name+' → Ping sweep / port scan defence'); else { var e0=C.edges.filter(function(d){return d.type==='router';})[0]||only(rts); if(e0) tick(e0.cfg,'edgeIn',true,e0.name+' → Ping sweep / port scan (EDGE-IN)'); else hints.push('Ping sweep / port scan: tick it on the firewall or edge router.'); } return; }
     if(f.kind==='nonat'){ var Rn=C.edges.filter(function(d){return d.type==='router';})[0]||anchor(f.pos,function(d){return d.type==='router';})||only(rts); if(Rn) tick(Rn.cfg,'noNat',true,Rn.name+' → No NAT (inside hosts use the public block)'); else hints.push('"Without NAT": right-click the edge router and tick No NAT.'); return; }
     if(f.kind==='isp2'){ if(st.rack.mode!=='raw') tick(st.rack,'isp','2','Appendix A → ISP2 (second ID port)'); else hints.push('ISP2: type the ISP2 values in the typed Appendix A boxes.'); return; }
+    if(f.kind==='spoofin'){ var Ri=anchor(f.pos,function(d){return d.type==='router';})||C.edges.filter(function(d){return d.type==='router';})[0]||only(rts); if(Ri) tick(Ri.cfg,'bogonIn',true,Ri.name+' → Spoofed sources from the Internet (bogon list in on the ISP port)'); else hints.push('Spoofed sources from the Internet: tick the bogon list on the edge router.'); return; }
     if(f.kind==='spoofout'){ var R=anchor(f.pos,function(d){return d.type==='router';})||C.edges.filter(function(d){return d.type==='router';})[0]||only(rts); if(R) tick(R.cfg,'antiSpoof',true,R.name+' → IP spoofing out to the Internet (ANTI-SPOOF)'); else hints.push('IP spoofing out to the Internet: tick ANTI-SPOOF on the edge router.'); return; }
     if(f.kind==='smurf'){ var R2=anchor(f.pos,function(d){return d.type==='router';})||only(rts); if(R2) tick(R2.cfg,'smurf',true,R2.name+' → Smurf defence (no ip directed-broadcast)'); else hints.push('Smurf: tick it on the router by hand.'); return; } });
 
@@ -141,6 +199,11 @@ function applyTable(st,text){ var rep=[], prev=null, C=analyse(st), dhcpV={};
         rep.push({line:raw,ok:true,msg:dev.name+' = '+ip+(pfx!==null?'/'+pfx:'')+sv+pubNote}); return; }
       rep.push({line:raw,ok:false,msg:'no IP address found in this line'}); return; }
     if(dev.type==='isp'){ rep.push({line:raw,ok:false,msg:'the ISP side comes from Appendix A'}); return; }
+    if(!port&&!rng&&rowVlan&&ip&&mode!=='dhcp'&&(dev.type==='l3sw'||dev.type==='l2sw')){ /* "DSW1 | VLAN 10 | 192.168.10.254 | /24": the VLAN interface (SVI) of that switch */
+      var vv=st.vlans[rowVlan]=st.vlans[rowVlan]||{}, vk2=dev.id+'|Vlan'+rowVlan;
+      if(dev.type==='l2sw'){ dev.cfg.mgmtVlan=rowVlan; dev.cfg.mgmtIp=ip+(pfx!==null?'/'+pfx:''); if(gw&&!vv.gw) vv.gw=gw; if(pfx!==null&&!vv.prefix) vv.prefix=String(pfx); rep.push({line:raw,ok:true,msg:dev.name+': management address '+ip+(pfx!==null?'/'+pfx:'')+' on VLAN '+rowVlan+(gw?', gateway '+gw:'')}); return; }
+      st.addr[vk2]={ip:ip,p:pfx!==null?String(pfx):''}; if(!String(vv.gw||'').trim()) vv.gw=ip; if(pfx!==null) vv.prefix=String(pfx); delete vv.assumed; if(!vv.mode) vv.mode='dhcp';
+      rep.push({line:raw,ok:true,msg:dev.name+' VLAN '+rowVlan+' interface = '+ip+(pfx!==null?'/'+pfx:'')+(vv.gw===ip?' (the gateway of VLAN '+rowVlan+')':' (gateway of VLAN '+rowVlan+' stays '+vv.gw+': a shared/HSRP address)')}); return; }
     if(!port){ var mine=Object.keys(C.mem).filter(function(k){return C.mem[k].d===dev;}); if(mine.length===1) port=C.mem[mine[0]].port; else { rep.push({line:raw,ok:false,msg:'no interface name found in this line'}); return; } }
     if(loop){ if(!ip){ rep.push({line:raw,ok:false,msg:'no IP address found in this line'}); return; } st.addr[dev.id+'|'+port]={ip:ip,p:pfx!==null?String(pfx):'32'}; rep.push({line:raw,ok:true,msg:dev.name+' '+port+' = '+ip+'/'+(pfx!==null?pfx:32)+': written as a loopback interface. Other devices get no route to it by themselves'}); return; }
     var k2=dev.id+'|'+port, endOf=function(pp){ return (C.ends[dev.id]||[]).filter(function(e){return e.port===pp;})[0]||null; }, cend=endOf(port), cabled=!!C.mem[k2]||!!cend; /* a trunk port between two switches is cabled too, even before its address makes it a routed link */

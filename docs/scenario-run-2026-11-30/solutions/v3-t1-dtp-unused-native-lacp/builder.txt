@@ -1,0 +1,179 @@
+SCENARIO: v3-t1-dtp-unused-native-lacp
+TOOL: ict2217-topology-config-builder.html @ 8c62da0 (EtherChannel, final 30 Nov) (engine driven by node, not the page)
+
+STEPS (everything done in the builder, in order)
+  DEVICE l3sw DSW1
+  DEVICE l2sw SW1
+  DEVICE l2sw SW2
+  DEVICE pc PC-A
+  DEVICE pc PC-B
+  CABLE DSW1 G1/0/1 - SW1 G1/0/23
+  CABLE DSW1 G1/0/2 - SW1 G1/0/24
+  CABLE DSW1 G1/0/3 - SW2 G1/0/24
+  CABLE SW1 G1/0/1 - PC-A NIC
+  CABLE SW2 G1/0/1 - PC-B NIC
+  RANGE SW1 G1/0/1-10 = VLAN 30
+  RANGE SW2 G1/0/1-12 = VLAN 40
+  QUESTION pasted. Builder ticked: Rack 1C → Appendix A set | SW2: ports G1/0/1-10 = VLAN 30 | SW1: ports G1/0/1-12 = VLAN 40 | SW1 / VLAN 30 → Switch spoofing (DTP) | SW1 / VLAN 40 → Switch spoofing (DTP) | SW1 → Double tagging (native VLAN 999 on all trunks)
+    hint: Redundancy: the tool ticks it by itself when two L3 switches share the VLANs or the switches form a loop.
+  TABLE BAD | DSW1 | VLAN 30 | 172.16.30.254 | 255.255.255.0 | - | - |  ->  no interface name found in this line
+  TABLE BAD | DSW1 | VLAN 40 | 172.16.40.254 | 255.255.255.0 | - | - |  ->  no interface name found in this line
+  TABLE ok  | PC-A | NIC | DHCP | DHCP | 172.16.30.254 | 8.8.8.8 |  ->  PC-A: DHCP client (VLAN 30 on DHCP)
+  TABLE ok  | PC-B | NIC | DHCP | DHCP | 172.16.40.254 | 8.8.8.8 |  ->  PC-B: DHCP client (VLAN 40 on DHCP)
+  BY HAND: Delete the two ranges the question paste put on the wrong switches (SW2 G1/0/1-10 = VLAN 30, SW1 G1/0/1-12 = VLAN 40); mine stay
+  BY HAND: VLAN 30 {"prefix":"24"}
+  BY HAND: VLAN 40 {"prefix":"24"}
+  BY HAND: DSW1: tick "DHCP server" (paper: DSW1 is the DHCP server for both VLANs; the paste did not tick it)
+  BY HAND: SW1: native VLAN for the double tagging defence = 500 (the paste used 999; the paper says use VLAN 500)
+  BY HAND: SW1: tick "Shut unused ports", unused VLAN = 99 (paper: G1/0/11-22 not in use, no link, VLAN 99)
+  BY HAND: EtherChannel mode: SW1 = active (starts LACP), DSW1 = passive (only answers)
+
+WARNINGS (the builder's Checks tab)
+  none
+
+===== SW1 (access switch)
+enable
+configure terminal
+hostname SW1
+spanning-tree mode rapid-pvst
+vlan 30
+ name VLAN30
+ exit
+vlan 40
+ name VLAN40
+ exit
+vlan 500
+ name NATIVE-UNUSED
+ exit
+vlan 99
+ name UNUSED
+ exit
+vlan dot1q tag native
+interface range GigabitEthernet1/0/23 - 24
+ switchport mode trunk
+ switchport trunk allowed vlan 30,40,500
+ switchport nonegotiate
+ switchport trunk native vlan 500
+ channel-group 1 mode active
+ no shutdown
+ exit
+interface Port-channel1
+ switchport mode trunk
+ switchport trunk allowed vlan 30,40,500
+ switchport nonegotiate
+ switchport trunk native vlan 500
+ exit
+interface range GigabitEthernet1/0/1 - 10
+ switchport mode access
+ switchport access vlan 30
+ spanning-tree portfast
+ switchport nonegotiate
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/11 - 22
+ switchport mode access
+ switchport access vlan 99
+ shutdown
+ exit
+end
+-- checks: show vlan brief | show interfaces trunk | show etherchannel summary | show spanning-tree vlan 30
+
+===== SW2 (access switch)
+enable
+configure terminal
+hostname SW2
+spanning-tree mode rapid-pvst
+vlan 30
+ name VLAN30
+ exit
+vlan 40
+ name VLAN40
+ exit
+vlan 500
+ name NATIVE-UNUSED
+ exit
+vlan dot1q tag native
+interface GigabitEthernet1/0/24
+ switchport mode trunk
+ switchport trunk allowed vlan 30,40,500
+ switchport trunk native vlan 500
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/1 - 12
+ switchport mode access
+ switchport access vlan 40
+ spanning-tree portfast
+ no shutdown
+ exit
+end
+-- checks: show vlan brief | show interfaces trunk | show spanning-tree vlan 30
+
+===== DSW1 (L3 distribution switch)
+enable
+configure terminal
+hostname DSW1
+ip routing
+spanning-tree mode rapid-pvst
+vlan 30
+ name VLAN30
+ exit
+vlan 40
+ name VLAN40
+ exit
+vlan 500
+ name NATIVE-UNUSED
+ exit
+vlan dot1q tag native
+spanning-tree vlan 30,40 root primary
+interface range GigabitEthernet1/0/1 - 2
+ switchport mode trunk
+ switchport trunk allowed vlan 30,40,500
+ switchport trunk native vlan 500
+ channel-group 1 mode passive
+ no shutdown
+ exit
+interface GigabitEthernet1/0/3
+ switchport mode trunk
+ switchport trunk allowed vlan 30,40,500
+ switchport trunk native vlan 500
+ no shutdown
+ exit
+interface Port-channel1
+ switchport mode trunk
+ switchport trunk allowed vlan 30,40,500
+ switchport trunk native vlan 500
+ exit
+interface Vlan30
+ ip address 172.16.30.254 255.255.255.0
+ no shutdown
+ exit
+interface Vlan40
+ ip address 172.16.40.254 255.255.255.0
+ no shutdown
+ exit
+ip dhcp excluded-address 172.16.30.254
+ip dhcp pool VLAN30-POOL
+ network 172.16.30.0 255.255.255.0
+ default-router 172.16.30.254
+ dns-server 8.8.8.8
+ exit
+ip dhcp excluded-address 172.16.40.254
+ip dhcp pool VLAN40-POOL
+ network 172.16.40.0 255.255.255.0
+ default-router 172.16.40.254
+ dns-server 8.8.8.8
+ exit
+end
+-- checks: show vlan brief | show ip interface brief | show interfaces trunk | show etherchannel summary | show ip dhcp binding | show ip dhcp pool | show spanning-tree vlan 30
+
+===== TEST STEPS
+# 1. Cables (before anything else)
+  DSW1 :: show interfaces status | include connected  => G1/0/1, G1/0/2, G1/0/3 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors.
+  SW1 :: show interfaces status | include connected  => G1/0/1, G1/0/23, G1/0/24 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors. Check the Vlan column: G1/0/1 = VLAN 30 (PC-A). A PC port still showing VLAN 1 means the paste lost lines: paste that switch's block again.
+  SW2 :: show interfaces status | include connected  => G1/0/1, G1/0/24 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors. Check the Vlan column: G1/0/1 = VLAN 40 (PC-B). A PC port still showing VLAN 1 means the paste lost lines: paste that switch's block again.
+# 4. PCs (Wi-Fi OFF on every PC that is cabled to the rack)
+  PC on SW1 G1/0/1 (VLAN 30) :: ipconfig /release · ipconfig /renew · ping 172.16.30.254  => an address in 172.16.30.0/24, gateway 172.16.30.254. Replies.
+  PC on SW2 G1/0/1 (VLAN 40) :: ipconfig /release · ipconfig /renew · ping 172.16.40.254  => an address in 172.16.40.0/24, gateway 172.16.40.254. Replies.
+  proof SW1 :: show interfaces GigabitEthernet1/0/1 switchport  => Administrative Mode: static access, Negotiation of Trunking: Off
+  proof SW1 :: show interfaces trunk  => Native vlan 500 on every trunk, and that VLAN has no PC ports
+  proof SW1 :: show interfaces status  => every unused port says disabled, in VLAN 99

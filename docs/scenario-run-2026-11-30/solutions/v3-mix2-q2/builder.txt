@@ -1,0 +1,115 @@
+SCENARIO: v3-mix2-q2
+TOOL: ict2217-topology-config-builder.html @ 8c62da0 (EtherChannel, final 30 Nov) (engine driven by node, not the page)
+
+STEPS (everything done in the builder, in order)
+  RACK 1C, ISP2
+  DEVICE router R2
+  DEVICE fw FW1
+  DEVICE pc PC-C
+  DEVICE isp ISP
+  CABLE R2 G0/0/0 - ISP NIC
+  CABLE R2 G0/0/1 - FW1 E1/1
+  CABLE FW1 E1/2 - PC-C NIC
+  QUESTION pasted. Builder ticked: Rack 1C → Appendix A set | PC-C = web server (reachable from outside) | Appendix A → ISP2 (second ID port) (already set) | Appendix A → ISP2 (second ID port) (already set) | Appendix A → ISP2 (second ID port) (already set) | FW1 → TCP SYN flood defence | FW1 → Ping sweep / port scan defence | R2 → SSH
+  TABLE BAD | R2 | G0/0/0 | Refer to Appendix A (ISP2) | Refer to Appendix A | - | - |  ->  R2 ISP2: filled in automatically (Appendix A) — NOT USED: ISP2 has no cable on the canvas. Check the port name against your drawing
+  TABLE ok  | R2 | G0/0/1 | 10.2.0.2 | 255.255.255.252 | - | - |  ->  R2 G0/0/1 = 10.2.0.2/30
+  TABLE ok  | FW1 | E1/1 | Suitable IP | 255.255.255.252 | - | - |  ->  FW1 E1/1: filled in automatically (suitable IP)
+  TABLE BAD | FW1 | E1/2 | First usable IP of the public block (Appendix A, ISP2) | 255.255.255.248 | - | - |  ->  FW1 ISP2: filled in automatically (Appendix A) — NOT USED: ISP2 has no cable on the canvas. Check the port name against your drawing
+  TABLE BAD | PC-C | NIC | Last usable IP of the public block (Appendix A, ISP2) | 255.255.255.248 | FW1 E1/2 | 8.8.8.8 |  ->  no switch has a port range for E1/2 yet. Right-click the switch, add the range, then press Apply again
+  BY HAND: grid FW1 E1/2 = 129.126.142.25/29
+  BY HAND: grid PC-C NIC = 129.126.142.30/29
+  BY HAND: R2: tick "No NAT" (part 1: no address translation in this question; PC-C uses the public block)
+  BY HAND: Names and secrets: username netadmin, password Rack1C@ssh, domain ict2217.lab (the paper)
+  BY HAND: R2 Topic 3 SSH: tick "Only this network may connect (MGMT-ONLY)" = 129.126.142.30/32 (PC-C only)
+  BY HAND: R2 Topic 3: tick "Block after repeated failures": 3 attempts within 60 s, block for 120 s
+  BY HAND: FW1: SYN flood "Max half-open" = 100, "Max half-open per client" = 10 (part 3)
+
+WARNINGS (the builder's Checks tab)
+  none
+
+===== FW1 (firewall)
+enable
+configure terminal
+hostname FW1
+clear configure nat
+interface Ethernet1/1
+ no switchport
+ nameif outside
+ security-level 0
+ ip address 10.2.0.1 255.255.255.252
+ no shutdown
+ exit
+interface Ethernet1/2
+ no switchport
+ nameif dmz
+ security-level 50
+ ip address 129.126.142.25 255.255.255.248
+ no shutdown
+ exit
+route outside 0.0.0.0 0.0.0.0 10.2.0.2
+access-list OUTSIDE-IN extended permit tcp any host 129.126.142.30 eq www
+access-group OUTSIDE-IN in interface outside
+icmp deny any outside
+access-list WEB-TRAFFIC extended permit tcp any host 129.126.142.30 eq www
+class-map WEB-CLASS
+ match access-list WEB-TRAFFIC
+ exit
+policy-map WEB-POLICY
+ class WEB-CLASS
+  set connection embryonic-conn-max 100 per-client-embryonic-max 10
+  exit
+ exit
+service-policy WEB-POLICY interface outside
+policy-map global_policy
+ class inspection_default
+  inspect icmp
+  exit
+ exit
+end
+-- checks: show interface ip brief | show nameif | show route | show access-list | show conn | show service-policy interface outside
+
+===== R2 (edge router (ISP link, NAT))
+enable
+configure terminal
+hostname R2
+ip access-list standard MGMT-ONLY
+ permit 129.126.142.30 0.0.0.0
+ exit
+interface GigabitEthernet0/0/0
+ ip address 172.17.10.13 255.255.255.252
+ no shutdown
+ exit
+interface GigabitEthernet0/0/1
+ ip address 10.2.0.2 255.255.255.252
+ no shutdown
+ exit
+ip route 0.0.0.0 0.0.0.0 172.17.10.14
+ip route 129.126.142.24 255.255.255.248 10.2.0.1
+username netadmin privilege 15 secret Rack1C@ssh
+ip domain name ict2217.lab
+crypto key generate rsa modulus 2048
+ip ssh version 2
+login block-for 120 attempts 3 within 60
+line vty 0 15
+ login local
+ transport input ssh
+ access-class MGMT-ONLY in
+ exit
+end
+-- checks: show ip interface brief | show ip route | show login | show ip ssh
+
+===== TEST STEPS
+# 1. Cables (before anything else)
+  R2 :: show ip interface brief  => G0/0/0, G0/0/1: up / up
+  FW1 :: show interface ip brief  => E1/1, E1/2: up / up
+# 2. Every link, device to device
+  FW1 :: ping 10.2.0.2  => .....  fails, and that is normal: the ping sweep defence (icmp deny any outside) also drops pings to and from the firewall's outside port. Check this link with show arp instead: an entry for the other end means the link works.
+  FW1 :: ping 129.126.142.30  => !!!!!  PC-C (works once that PC is set up)
+# 3. Internet (routed, no NAT)
+  R2 :: ping 172.17.10.14  => !!!!!  If it fails: the ISP cable goes in the second ID port on the rack panel (ISP2, Lab 1.6 Appendix A).
+  A PC or server with a public address :: ping 8.8.8.8  => replies. With no NAT, only public addresses reach the Internet. Do not test with ping 8.8.8.8 from R2 source G0/0/1 or from the firewall: their link addresses are private, so those pings fail and that is normal.
+# 4. PCs (Wi-Fi OFF on every PC that is cabled to the rack)
+  PC-C :: ping 129.126.142.25 · ping 8.8.8.8  => Replies.
+  A PC outside the rack (campus Wi-Fi) :: browse to http://129.126.142.30  => the web page of PC-C
+  proof FW1 :: show service-policy interface outside  => WEB-POLICY: embryonic-conn-max and per-client-embryonic-max, with counters
+  proof FW1 :: show access-list  => only www to the web server is permitted from outside; everything else hits the implicit deny

@@ -1,0 +1,180 @@
+SCENARIO: v3-t2-q1-smurf-svi-relay-1c
+TOOL: ict2217-topology-config-builder.html @ fix2 working copy (engine driven by node, not the page)
+
+STEPS (everything done in the builder, in order)
+  RACK 1C, ISP1
+  DEVICE router R2
+  DEVICE l3sw DSW1
+  DEVICE l2sw SW1
+  DEVICE pc PC-A
+  DEVICE pc PC-B
+  DEVICE isp ISP1
+  CABLE R2 G0/0/0 - ISP1 NIC
+  CABLE R2 G0/0/1 - DSW1 G1/0/1
+  CABLE DSW1 G1/0/24 - SW1 G1/0/24
+  CABLE SW1 G1/0/2 - PC-A NIC
+  CABLE SW1 G1/0/13 - PC-B NIC
+  RANGE SW1 G1/0/2-12 = VLAN 10
+  RANGE SW1 G1/0/13-23 = VLAN 20
+  QUESTION pasted. Builder ticked: SW1: ports G1/0/2 - 12 = VLAN 10 (already set) | SW1: ports G1/0/13 - 23 = VLAN 20 (already set) | R2 = DHCP server | R2 → Smurf defence (no ip directed-broadcast) | R2 → Smurf defence (no ip directed-broadcast) (already set) | R2 → Smurf defence (no ip directed-broadcast) (already set)
+    hint: Appendix A with no rack named: rack 1C is used. Change it in step 3 if needed.
+    hint: Internet access: NAT and routes are written automatically once an ISP is cabled to the edge device.
+  TABLE ok  | R2 | G0/0/0 | Refer to Appendix A | Refer to Appendix A | - | - |  ->  R2 G0/0/0: filled in automatically (Appendix A)
+  TABLE ok  | R2 | G0/0/1 | 192.168.0.1 | 255.255.255.252 | - | - |  ->  R2 G0/0/1 = 192.168.0.1/30
+  TABLE ok  | DSW1 | G1/0/1 | Suitable IP | 255.255.255.252 | - | - |  ->  DSW1 G1/0/1: filled in automatically (suitable IP)
+  TABLE ok  | DSW1 | VLAN 10 | 192.168.10.126 | 255.255.255.128 | - | - |  ->  DSW1 VLAN 10 interface = 192.168.10.126/25 (the gateway of VLAN 10)
+  TABLE ok  | DSW1 | VLAN 20 | 192.168.20.1 | 255.255.255.0 | - | - |  ->  DSW1 VLAN 20 interface = 192.168.20.1/24 (the gateway of VLAN 20)
+  TABLE ok  | PC-A | NIC | DHCP | DHCP | DHCP | DHCP |  ->  PC-A: DHCP client (VLAN 10 on DHCP)
+  TABLE ok  | PC-B | NIC | DHCP | DHCP | DHCP | DHCP |  ->  PC-B: DHCP client (VLAN 20 on DHCP)
+  BY HAND: VLAN 10 {"gw":"192.168.10.126","prefix":"25","dns":"8.8.8.8"}
+  BY HAND: VLAN 20 {"gw":"192.168.20.1","prefix":"24","dns":"8.8.8.8"}
+  BY HAND: R2: tick "DHCP server for the PC VLANs" (the paper: R2 is the DHCP server for both VLANs)
+  BY HAND: R2: tick "PAT on the ISP interface address" (the paper: users share the address of R2 G0/0/0)
+  BY HAND: R2: tick "Spoofed source addresses arriving from the Internet" (defence 3)
+  BY HAND: DSW1: Custom ACL "102", extended, applied to Vlan10 in (defence 1)
+
+WARNINGS (the builder's Checks tab)
+  [R2] R2: PAT on the ISP interface address is accepted, but on the SSNL racks the ISP only carries the public block to the Internet (seen on rack 1D, 30 Nov). Inside hosts then reach the ISP but not 8.8.8.8. Use it only if the paper asks for it; otherwise leave it unticked so the public pool is used.
+
+===== SW1 (access switch)
+enable
+configure terminal
+hostname SW1
+vlan 10
+ name VLAN10
+ exit
+vlan 20
+ name VLAN20
+ exit
+interface GigabitEthernet1/0/24
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/2 - 12
+ switchport mode access
+ switchport access vlan 10
+ spanning-tree portfast
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/13 - 23
+ switchport mode access
+ switchport access vlan 20
+ spanning-tree portfast
+ no shutdown
+ exit
+end
+-- checks: show vlan brief | show interfaces trunk
+
+===== DSW1 (L3 distribution switch)
+enable
+configure terminal
+hostname DSW1
+ip routing
+vlan 10
+ name VLAN10
+ exit
+vlan 20
+ name VLAN20
+ exit
+interface GigabitEthernet1/0/1
+ no switchport
+ ip address 192.168.0.2 255.255.255.252
+ no shutdown
+ exit
+interface GigabitEthernet1/0/24
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20
+ no shutdown
+ exit
+interface Vlan10
+ ip address 192.168.10.126 255.255.255.128
+ ip helper-address 192.168.0.1
+ no shutdown
+ exit
+interface Vlan20
+ ip address 192.168.20.1 255.255.255.0
+ ip helper-address 192.168.0.1
+ no shutdown
+ exit
+ip route 0.0.0.0 0.0.0.0 192.168.0.1
+ip access-list extended 102
+ permit udp any eq bootpc any eq bootps
+ permit ip 192.168.10.0 0.0.0.127 any
+ deny ip any any log
+ exit
+interface Vlan10
+ ip access-group 102 in
+ exit
+end
+-- checks: show vlan brief | show ip interface brief | show interfaces trunk | show ip route | show access-lists
+
+===== R2 (edge router (ISP link, NAT))
+enable
+configure terminal
+hostname R2
+ip access-list extended EDGE-ANTISPOOF
+ 5 permit ip host 172.17.9.14 any
+ 10 deny ip host 0.0.0.0 any
+ 15 deny ip 127.0.0.0 0.255.255.255 any
+ 20 deny ip 192.0.2.0 0.0.0.255 any
+ 25 deny ip 224.0.0.0 31.255.255.255 any
+ 30 deny ip 10.0.0.0 0.255.255.255 any
+ 35 deny ip 172.16.0.0 0.15.255.255 any
+ 40 deny ip 192.168.0.0 0.0.255.255 any
+ 50 deny ip 203.149.210.24 0.0.0.7 any
+ 60 permit ip any any
+ exit
+interface GigabitEthernet0/0/0
+ ip address 172.17.9.13 255.255.255.252
+ ip nat outside
+ ip access-group EDGE-ANTISPOOF in
+ no shutdown
+ exit
+interface GigabitEthernet0/0/1
+ ip address 192.168.0.1 255.255.255.252
+ ip nat inside
+ no ip directed-broadcast
+ no shutdown
+ exit
+ip dhcp excluded-address 192.168.10.126
+ip dhcp pool VLAN10-POOL
+ network 192.168.10.0 255.255.255.128
+ default-router 192.168.10.126
+ dns-server 8.8.8.8
+ exit
+ip dhcp excluded-address 192.168.20.1
+ip dhcp pool VLAN20-POOL
+ network 192.168.20.0 255.255.255.0
+ default-router 192.168.20.1
+ dns-server 8.8.8.8
+ exit
+ip access-list standard NAT-INSIDE
+ permit 192.168.0.0 0.0.0.3
+ permit 192.168.10.0 0.0.0.127
+ permit 192.168.20.0 0.0.0.255
+ exit
+ip nat inside source list NAT-INSIDE interface GigabitEthernet0/0/0 overload
+ip route 0.0.0.0 0.0.0.0 172.17.9.14
+ip route 192.168.10.0 255.255.255.128 192.168.0.2
+ip route 192.168.20.0 255.255.255.0 192.168.0.2
+end
+-- checks: show ip interface brief | show access-lists | show ip dhcp binding | show ip dhcp pool | show ip nat translations | show ip route
+
+===== TEST STEPS
+# 1. Cables (before anything else)
+  R2 :: show ip interface brief  => G0/0/0, G0/0/1: up / up
+  DSW1 :: show interfaces status | include connected  => G1/0/1, G1/0/24 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors.
+  SW1 :: show interfaces status | include connected  => G1/0/2, G1/0/13, G1/0/24 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors. Check the Vlan column: G1/0/2 = VLAN 10 (PC-A), G1/0/13 = VLAN 20 (PC-B). A PC port still showing VLAN 1 means the paste lost lines: paste that switch's block again.
+# 2. Every link, device to device
+  R2 :: ping 192.168.0.2  => !!!!!  DSW1 G1/0/1
+# 3. Internet through NAT
+  R2 :: ping 172.17.9.14  => !!!!!  If it fails: the ISP cable goes in the first left-most ID port on the rack panel (ISP1, Lab 1.6 Appendix A).
+  R2 :: ping 8.8.8.8 source GigabitEthernet0/0/1  => .....  with PAT on the ISP interface this fails on the SSNL racks (the ISP only carries the public block to the Internet). Ping the ISP 172.17.9.14 instead: that must reply.
+  DSW1 :: ping 8.8.8.8  => .....  with PAT on the ISP interface this fails on the SSNL racks (the ISP only carries the public block to the Internet). Ping the ISP 172.17.9.14 instead: that must reply.
+  R2 :: show ip nat translations  => inside addresses shown as 172.17.9.13 (PAT on the ISP interface)
+# 4. PCs (Wi-Fi OFF on every PC that is cabled to the rack)
+  PC on SW1 G1/0/2 (VLAN 10) :: ipconfig /release · ipconfig /renew · ping 192.168.10.126 · ping 8.8.8.8  => an address in 192.168.10.0/25, gateway 192.168.10.126. Replies. (ping 8.8.8.8 fails on the SSNL racks with PAT on the ISP interface; ping the ISP instead.)
+  PC on SW1 G1/0/13 (VLAN 20) :: ipconfig /release · ipconfig /renew · ping 192.168.20.1 · ping 8.8.8.8  => an address in 192.168.20.0/24, gateway 192.168.20.1. Replies. (ping 8.8.8.8 fails on the SSNL racks with PAT on the ISP interface; ping the ISP instead.)
+  proof R2 :: show access-lists EDGE-ANTISPOOF  => the ISP host permitted first, private and reserved sources denied, permit ip any any last; applied in on the ISP port
+  proof R2 :: show ip interface <inside port> | include irected  => Directed broadcast forwarding is disabled

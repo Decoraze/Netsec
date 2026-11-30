@@ -1,0 +1,160 @@
+SCENARIO: v3-t3-local-login-l3sw
+TOOL: ict2217-topology-config-builder.html @ fix2 working copy (engine driven by node, not the page)
+
+STEPS (everything done in the builder, in order)
+  DEVICE router R1
+  DEVICE l3sw DSW1
+  DEVICE l2sw SW1
+  DEVICE pc PC-A
+  DEVICE pc PC-B
+  CABLE R1 G0/0/1 - DSW1 G1/0/2
+  CABLE DSW1 G1/0/23 - SW1 G1/0/23
+  CABLE SW1 G1/0/5 - PC-A NIC
+  CABLE SW1 G1/0/15 - PC-B NIC
+  RANGE SW1 G1/0/2-12 = VLAN 30
+  RANGE SW1 G1/0/14-22 = VLAN 40
+  QUESTION pasted. Builder ticked: SW1: ports G1/0/2 - 12 = VLAN 30 (already set) | SW1: ports G1/0/14 - 22 = VLAN 40 (already set) | DSW1 = DHCP server | DSW1 → SSH
+    hint: Syslog / NTP / NetFlow / views / privilege / VRF mentioned: tick them under Topic 3 on the device.
+  TABLE ok  | R1 | G0/0/1 | 172.16.0.1 | 255.255.255.252 | - | - |  ->  R1 G0/0/1 = 172.16.0.1/30
+  TABLE ok  | DSW1 | G1/0/2 | Suitable IP | 255.255.255.252 | - | - |  ->  DSW1 G1/0/2: filled in automatically (suitable IP)
+  TABLE ok  | DSW1 | VLAN 30 | 172.16.30.1 | 255.255.255.0 | - | - |  ->  DSW1 VLAN 30 interface = 172.16.30.1/24 (the gateway of VLAN 30)
+  TABLE ok  | DSW1 | VLAN 40 | 172.16.40.1 | 255.255.255.0 | - | - |  ->  DSW1 VLAN 40 interface = 172.16.40.1/24 (the gateway of VLAN 40)
+  TABLE ok  | PC-A | NIC | DHCP | 255.255.255.0 | 172.16.30.1 | 8.8.8.8 |  ->  PC-A: DHCP client (VLAN 30 on DHCP)
+  TABLE ok  | PC-B | NIC | 172.16.40.10 | 255.255.255.0 | 172.16.40.1 | 8.8.8.8 |  ->  PC-B = 172.16.40.10/24. VLAN 40 set to static: no DHCP pool or relay for it. If other PCs in VLAN 40 use DHCP, set it back to DHCP in the grid
+  BY HAND: DSW1: remove the two ranges the question paste added there (G1/0/2-12 and G1/0/14-22 are SW1 ports; DSW1 G1/0/2 is the routed link to R1). Then press Apply on the table again
+  TABLE ok  | R1 | G0/0/1 | 172.16.0.1 | 255.255.255.252 | - | - |  ->  R1 G0/0/1 = 172.16.0.1/30
+  TABLE ok  | DSW1 | G1/0/2 | Suitable IP | 255.255.255.252 | - | - |  ->  DSW1 G1/0/2: filled in automatically (suitable IP)
+  TABLE ok  | DSW1 | VLAN 30 | 172.16.30.1 | 255.255.255.0 | - | - |  ->  DSW1 VLAN 30 interface = 172.16.30.1/24 (the gateway of VLAN 30)
+  TABLE ok  | DSW1 | VLAN 40 | 172.16.40.1 | 255.255.255.0 | - | - |  ->  DSW1 VLAN 40 interface = 172.16.40.1/24 (the gateway of VLAN 40)
+  TABLE ok  | PC-A | NIC | DHCP | 255.255.255.0 | 172.16.30.1 | 8.8.8.8 |  ->  PC-A: DHCP client (VLAN 30 on DHCP)
+  TABLE ok  | PC-B | NIC | 172.16.40.10 | 255.255.255.0 | 172.16.40.1 | 8.8.8.8 |  ->  PC-B = 172.16.40.10/24. VLAN 40 set to static: no DHCP pool or relay for it. If other PCs in VLAN 40 use DHCP, set it back to DHCP in the grid
+  BY HAND: VLAN 30 {"gw":"172.16.30.1","prefix":"24"}
+  BY HAND: VLAN 40 {"gw":"172.16.40.1","prefix":"24"}
+  BY HAND: Grid VLAN 40: select "DHCP" (the row of PC-B set it to static; part 1: any PC on G1/0/14-22 gets an address from DSW1)
+  BY HAND: Names and secrets: local user sysadmin / Sys-Adm1n-22, enable secret Pr1v-Pa55, domain sit.lab (requirements 1, 2, 3)
+  BY HAND: DSW1 Login protection: tick "Hide passwords in the config (service password-encryption)" (requirement 5)
+  BY HAND: DSW1 Login protection: tick "Block after repeated failures", block for 120 s, 3 attempts, within 30 s (requirement 6)
+  BY HAND: DSW1 Login protection: tick "Log failed logins" and "Log successful logins" (requirement 7)
+  BY HAND: DSW1 Custom ACL: standard PERMIT-ADMIN, "permit 172.16.40.10" (part 3: who is let in during the 120 s). No place to apply it (quiet-mode is not in the list), left "not applied yet"
+  BY HAND: R1 Topic 3 NTP: "This device is the NTP server (master)", stratum 5, untick "Authenticated (key 1)" (requirement 8 gives no key)
+
+WARNINGS (the builder's Checks tab)
+  [DSW1] ACL PERMIT-ADMIN is not applied to any interface yet. Choose the interface and direction.
+
+===== SW1 (access switch)
+enable
+configure terminal
+hostname SW1
+vlan 30
+ name VLAN30
+ exit
+vlan 40
+ name VLAN40
+ exit
+interface GigabitEthernet1/0/23
+ switchport mode trunk
+ switchport trunk allowed vlan 30,40
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/2 - 12
+ switchport mode access
+ switchport access vlan 30
+ spanning-tree portfast
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/14 - 22
+ switchport mode access
+ switchport access vlan 40
+ spanning-tree portfast
+ no shutdown
+ exit
+end
+-- checks: show vlan brief | show interfaces trunk
+
+===== DSW1 (L3 distribution switch)
+enable
+configure terminal
+hostname DSW1
+ip routing
+vlan 30
+ name VLAN30
+ exit
+vlan 40
+ name VLAN40
+ exit
+interface GigabitEthernet1/0/2
+ no switchport
+ ip address 172.16.0.2 255.255.255.252
+ no shutdown
+ exit
+interface GigabitEthernet1/0/23
+ switchport mode trunk
+ switchport trunk allowed vlan 30,40
+ no shutdown
+ exit
+interface Vlan30
+ ip address 172.16.30.1 255.255.255.0
+ no shutdown
+ exit
+interface Vlan40
+ ip address 172.16.40.1 255.255.255.0
+ no shutdown
+ exit
+ip dhcp excluded-address 172.16.30.1
+ip dhcp pool VLAN30-POOL
+ network 172.16.30.0 255.255.255.0
+ default-router 172.16.30.1
+ dns-server 8.8.8.8
+ exit
+ip dhcp excluded-address 172.16.40.1
+ip dhcp excluded-address 172.16.40.10
+ip dhcp pool VLAN40-POOL
+ network 172.16.40.0 255.255.255.0
+ default-router 172.16.40.1
+ dns-server 8.8.8.8
+ exit
+username sysadmin privilege 15 secret Sys-Adm1n-22
+ip domain name sit.lab
+crypto key generate rsa modulus 2048
+ip ssh version 2
+service password-encryption
+login on-failure log
+login on-success log
+login block-for 120 attempts 3 within 30
+line vty 0 15
+ login local
+ transport input ssh
+ exit
+ip access-list standard PERMIT-ADMIN
+ permit host 172.16.40.10
+ exit
+end
+-- checks: show vlan brief | show ip interface brief | show interfaces trunk | show ip dhcp binding | show ip dhcp pool | show login | show ip ssh | show access-lists
+
+===== R1 (internal router)
+enable
+configure terminal
+hostname R1
+interface GigabitEthernet0/0/1
+ ip address 172.16.0.1 255.255.255.252
+ no shutdown
+ exit
+ip route 172.16.30.0 255.255.255.0 172.16.0.2
+ip route 172.16.40.0 255.255.255.0 172.16.0.2
+ntp master 5
+end
+-- checks: show ip interface brief | show ip route | show ntp status | show ntp associations
+
+===== TEST STEPS
+# 1. Cables (before anything else)
+  R1 :: show ip interface brief  => G0/0/1: up / up
+  DSW1 :: show interfaces status | include connected  => G1/0/2, G1/0/23 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors.
+  SW1 :: show interfaces status | include connected  => G1/0/5, G1/0/15, G1/0/23 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors. Check the Vlan column: G1/0/5 = VLAN 30 (PC-A), G1/0/15 = VLAN 40 (PC-B). A PC port still showing VLAN 1 means the paste lost lines: paste that switch's block again.
+# 2. Every link, device to device
+  R1 :: ping 172.16.0.2  => !!!!!  DSW1 G1/0/2
+# 4. PCs (Wi-Fi OFF on every PC that is cabled to the rack)
+  PC on SW1 G1/0/2 (VLAN 30) :: ipconfig /release · ipconfig /renew · ping 172.16.30.1  => an address in 172.16.30.0/24, gateway 172.16.30.1. Replies.
+  PC on SW1 G1/0/14 (VLAN 40) :: ipconfig /release · ipconfig /renew · ping 172.16.40.1  => an address in 172.16.40.0/24, gateway 172.16.40.1. Replies.
+  PC-B :: ping 172.16.40.1  => Replies.
+  PC on SW1 G1/0/2 (VLAN 30) :: ping 172.16.40.10  => Replies from PC-B in VLAN 40: routing between the VLANs works. If only this fails, turn off the Windows firewall on PC-B.
+  proof R1 :: show ntp status  => Clock is synchronized, with a stratum one higher than its server. show ntp associations: a * in front of the server. Allow 1 to 3 minutes after pasting.

@@ -1,0 +1,101 @@
+SCENARIO: v3-t1-rogue-dhcp-legacy-router
+TOOL: ict2217-topology-config-builder.html @ fix2 working copy (engine driven by node, not the page)
+
+STEPS (everything done in the builder, in order)
+  DEVICE router R1
+  DEVICE l2sw SW1
+  DEVICE pc PC-A
+  DEVICE pc PC-B
+  CABLE R1 G0/0/0 - SW1 G1/0/23 (access)
+  CABLE R1 G0/0/1 - SW1 G1/0/24 (access)
+  CABLE SW1 G1/0/1 - PC-A NIC
+  CABLE SW1 G1/0/11 - PC-B NIC
+  BY HAND: Cable VLAN boxes: R1 G0/0/0 - SW1 G1/0/23 = VLAN 10, R1 G0/0/1 - SW1 G1/0/24 = VLAN 20 (part 4)
+  RANGE SW1 G1/0/1-10 = VLAN 10
+  RANGE SW1 G1/0/11-20 = VLAN 20
+  QUESTION pasted. Builder ticked: Rack 3D → Appendix A set | SW1: ports G1/0/1 - 10 = VLAN 10 (already set) | SW1: ports G1/0/11 - 20 = VLAN 20 (already set) | SW1 / VLAN 10 → Rogue DHCP
+  TABLE ok  | R1 | G0/0/0 | 192.168.10.254 | 255.255.255.0 | - | - |  ->  R1 G0/0/0 = 192.168.10.254/24
+  TABLE ok  | R1 | G0/0/1 | 192.168.20.254 | 255.255.255.0 | - | - |  ->  R1 G0/0/1 = 192.168.20.254/24
+  TABLE ok  | PC-A | NIC | DHCP | DHCP | 192.168.10.254 | 8.8.8.8 |  ->  PC-A: DHCP client (VLAN 10 on DHCP)
+  TABLE ok  | PC-B | NIC | DHCP | DHCP | 192.168.20.254 | 8.8.8.8 |  ->  PC-B: DHCP client (VLAN 20 on DHCP)
+  BY HAND: VLAN 10 {"prefix":"24"}
+  BY HAND: VLAN 20 {"prefix":"24"}
+  BY HAND: R1: tick "DHCP server" (paper: R1 functions as DHCP server for both; warning "No DHCP server")
+
+WARNINGS (the builder's Checks tab)
+  none
+
+===== SW1 (access switch)
+enable
+configure terminal
+hostname SW1
+vlan 10
+ name VLAN10
+ exit
+vlan 20
+ name VLAN20
+ exit
+ip dhcp snooping
+ip dhcp snooping vlan 10
+no ip dhcp snooping information option
+interface GigabitEthernet1/0/23
+ switchport mode access
+ switchport access vlan 10
+ ip dhcp snooping trust
+ no shutdown
+ exit
+interface GigabitEthernet1/0/24
+ switchport mode access
+ switchport access vlan 20
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/1 - 10
+ switchport mode access
+ switchport access vlan 10
+ spanning-tree portfast
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/11 - 20
+ switchport mode access
+ switchport access vlan 20
+ spanning-tree portfast
+ no shutdown
+ exit
+end
+-- checks: show vlan brief | show ip dhcp snooping | show ip dhcp snooping binding
+
+===== R1 (internal router, DHCP server)
+enable
+configure terminal
+hostname R1
+interface GigabitEthernet0/0/0
+ ip address 192.168.10.254 255.255.255.0
+ no shutdown
+ exit
+interface GigabitEthernet0/0/1
+ ip address 192.168.20.254 255.255.255.0
+ no shutdown
+ exit
+ip dhcp excluded-address 192.168.10.254
+ip dhcp pool VLAN10-POOL
+ network 192.168.10.0 255.255.255.0
+ default-router 192.168.10.254
+ dns-server 8.8.8.8
+ exit
+ip dhcp excluded-address 192.168.20.254
+ip dhcp pool VLAN20-POOL
+ network 192.168.20.0 255.255.255.0
+ default-router 192.168.20.254
+ dns-server 8.8.8.8
+ exit
+end
+-- checks: show ip interface brief | show ip dhcp binding | show ip dhcp pool
+
+===== TEST STEPS
+# 1. Cables (before anything else)
+  R1 :: show ip interface brief  => G0/0/0, G0/0/1: up / up
+  SW1 :: show interfaces status | include connected  => G1/0/1, G1/0/11, G1/0/23, G1/0/24 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors. Check the Vlan column: G1/0/1 = VLAN 10 (PC-A), G1/0/11 = VLAN 20 (PC-B). A PC port still showing VLAN 1 means the paste lost lines: paste that switch's block again.
+# 4. PCs (Wi-Fi OFF on every PC that is cabled to the rack)
+  PC on SW1 G1/0/1 (VLAN 10) :: ipconfig /release · ipconfig /renew · ping 192.168.10.254  => an address in 192.168.10.0/24, gateway 192.168.10.254. Replies.
+  PC on SW1 G1/0/11 (VLAN 20) :: ipconfig /release · ipconfig /renew · ping 192.168.20.254  => an address in 192.168.20.0/24, gateway 192.168.20.254. Replies.
+  proof SW1 :: show ip dhcp snooping  => snooping on VLAN 10; only the uplinks are trusted

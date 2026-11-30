@@ -180,3 +180,6 @@ kbd{font:11px var(--mono);border:1px solid #b9c2cf;border-bottom-width:2px;borde
 .host .hl{font-size:12px;font-weight:600;display:flex;justify-content:space-between;align-items:center}
 .host pre{margin:4px 0;padding:6px 8px;font:12px/1.5 var(--mono);background:#f6f8fa;border:1px solid var(--line);border-radius:4px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 .host .vf{border-top:1px dashed var(--line);padding:6px 10px;font-size:12px;color:var(--mut)}
+
+#grid input.excl{width:100%;min-width:9.5em;font-size:12px}
+#grid .excl-l{display:block;font-size:11px;color:var(--mut);margin-bottom:2px}

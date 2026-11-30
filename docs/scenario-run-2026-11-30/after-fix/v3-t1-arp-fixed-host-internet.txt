@@ -1,0 +1,186 @@
+SCENARIO: v3-t1-arp-fixed-host-internet
+TOOL: ict2217-topology-config-builder.html @ fix2 working copy (engine driven by node, not the page)
+
+STEPS (everything done in the builder, in order)
+  RACK 1C, ISP1
+  DEVICE router R1
+  DEVICE l3sw DSW1
+  DEVICE l2sw SW1
+  DEVICE pc PC-A
+  DEVICE pc PC-B
+  DEVICE server SRV1
+  DEVICE isp ISP1
+  CABLE R1 G0/0/0 - ISP1 NIC
+  CABLE R1 G0/0/1 - DSW1 G1/0/1
+  CABLE DSW1 G1/0/24 - SW1 G1/0/24
+  CABLE SW1 G1/0/1 - PC-A NIC
+  CABLE SW1 G1/0/12 - SRV1 NIC
+  CABLE SW1 G1/0/13 - PC-B NIC
+  RANGE SW1 G1/0/1-11 = VLAN 10
+  RANGE SW1 G1/0/12 = VLAN 10
+  RANGE SW1 G1/0/13-22 = VLAN 20
+  QUESTION pasted. Builder ticked: Rack 1C → Appendix A set | SW1: ports G1/0/1 - 11 = VLAN 10 (already set) | SW1: ports G1/0/13 - 22 = VLAN 20 (already set) | SW1: auto-recover after 120 s | SW1 / VLAN 10 → ARP poisoning (DAI) | SW1 / VLAN 10 → ARP poisoning (DAI)
+    hint: Internet access: NAT and routes are written automatically once an ISP is cabled to the edge device.
+  TABLE ok  | R1 | G0/0/0 | Refer to Appendix A | Refer to Appendix A | Refer to Appendix A | - |  ->  R1 G0/0/0: filled in automatically (Appendix A)
+  TABLE ok  | R1 | G0/0/1 | 192.168.100.1 | 255.255.255.252 | - | - |  ->  R1 G0/0/1 = 192.168.100.1/30
+  TABLE ok  | DSW1 | G1/0/1 | 192.168.100.2 | 255.255.255.252 | - | - |  ->  DSW1 G1/0/1 = 192.168.100.2/30
+  TABLE ok  | DSW1 | VLAN 10 | 192.168.10.1 | 255.255.255.0 | - | - |  ->  DSW1 VLAN 10 interface = 192.168.10.1/24 (the gateway of VLAN 10)
+  TABLE ok  | DSW1 | VLAN 20 | 192.168.20.1 | 255.255.255.0 | - | - |  ->  DSW1 VLAN 20 interface = 192.168.20.1/24 (the gateway of VLAN 20)
+  TABLE ok  | PC-A | NIC | DHCP | DHCP | 192.168.10.1 | 8.8.8.8 |  ->  PC-A: DHCP client (VLAN 10 on DHCP)
+  TABLE ok  | PC-B | NIC | DHCP | DHCP | 192.168.20.1 | 8.8.8.8 |  ->  PC-B: DHCP client (VLAN 20 on DHCP)
+  TABLE ok  | SRV1 | NIC | 192.168.10.5 | 255.255.255.0 | 192.168.10.1 | 8.8.8.8 |  ->  SRV1 = 192.168.10.5/24
+  BY HAND: VLAN 20 {"prefix":"24"}
+  BY HAND: R1: tick "DHCP server" (paper: R1 functions as DHCP server; warning "No DHCP server for VLAN 10, VLAN 20")
+  BY HAND: R1: tick "PAT on the ISP interface" (paper: R1 translates VLAN 10 and 20 to its own address on the ISP link)
+  BY HAND: SW1: Switch-wide options, "Hosts with a static IP": SRV1 192.168.10.5, 00e0.4c36.0a1d, VLAN 10, G1/0/12 (item 1; the SW1 warning)
+  BY HAND: SW1: ARP inspection rate limit = 10 (item 2)
+  BY HAND: SW1: Auto-recover after (s) = 120 (item 2; the paste did not catch "recovers by itself after 120 seconds")
+
+WARNINGS (the builder's Checks tab)
+  [R1] R1: PAT on the ISP interface address is accepted, but on the SSNL racks the ISP only carries the public block to the Internet (seen on rack 1D, 30 Nov). Inside hosts then reach the ISP but not 8.8.8.8. Use it only if the paper asks for it; otherwise leave it unticked so the public pool is used.
+
+===== SW1 (access switch)
+enable
+configure terminal
+hostname SW1
+vlan 10
+ name VLAN10
+ exit
+vlan 20
+ name VLAN20
+ exit
+ip dhcp snooping
+ip dhcp snooping vlan 10
+no ip dhcp snooping information option
+ip arp inspection vlan 10
+arp access-list STATIC-HOSTS
+ permit ip host 192.168.10.5 mac host 00e0.4c36.0a1d
+ exit
+ip arp inspection filter STATIC-HOSTS vlan 10
+errdisable recovery cause arp-inspection
+errdisable recovery interval 120
+interface GigabitEthernet1/0/24
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20
+ ip dhcp snooping trust
+ ip arp inspection trust
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/1 - 11
+ switchport mode access
+ switchport access vlan 10
+ spanning-tree portfast
+ ip arp inspection limit rate 10
+ no shutdown
+ exit
+interface GigabitEthernet1/0/12
+ switchport mode access
+ switchport access vlan 10
+ spanning-tree portfast
+ ip arp inspection limit rate 10
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/13 - 22
+ switchport mode access
+ switchport access vlan 20
+ spanning-tree portfast
+ no shutdown
+ exit
+end
+-- checks: show vlan brief | show interfaces trunk | show ip dhcp snooping | show ip dhcp snooping binding | show ip arp inspection vlan 10 | show interfaces status err-disabled
+
+===== DSW1 (L3 distribution switch)
+enable
+configure terminal
+hostname DSW1
+ip routing
+vlan 10
+ name VLAN10
+ exit
+vlan 20
+ name VLAN20
+ exit
+interface GigabitEthernet1/0/1
+ no switchport
+ ip address 192.168.100.2 255.255.255.252
+ no shutdown
+ exit
+interface GigabitEthernet1/0/24
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20
+ no shutdown
+ exit
+interface Vlan10
+ ip address 192.168.10.1 255.255.255.0
+ ip helper-address 192.168.100.1
+ no shutdown
+ exit
+interface Vlan20
+ ip address 192.168.20.1 255.255.255.0
+ ip helper-address 192.168.100.1
+ no shutdown
+ exit
+ip route 0.0.0.0 0.0.0.0 192.168.100.1
+end
+-- checks: show vlan brief | show ip interface brief | show interfaces trunk | show ip route
+
+===== R1 (edge router (ISP link, NAT))
+enable
+configure terminal
+hostname R1
+interface GigabitEthernet0/0/0
+ ip address 172.17.9.13 255.255.255.252
+ ip nat outside
+ no shutdown
+ exit
+interface GigabitEthernet0/0/1
+ ip address 192.168.100.1 255.255.255.252
+ ip nat inside
+ no shutdown
+ exit
+ip dhcp excluded-address 192.168.10.1
+ip dhcp excluded-address 192.168.10.5
+ip dhcp pool VLAN10-POOL
+ network 192.168.10.0 255.255.255.0
+ default-router 192.168.10.1
+ dns-server 8.8.8.8
+ exit
+ip dhcp excluded-address 192.168.20.1
+ip dhcp pool VLAN20-POOL
+ network 192.168.20.0 255.255.255.0
+ default-router 192.168.20.1
+ dns-server 8.8.8.8
+ exit
+ip access-list standard NAT-INSIDE
+ permit 192.168.100.0 0.0.0.3
+ permit 192.168.10.0 0.0.0.255
+ permit 192.168.20.0 0.0.0.255
+ exit
+ip nat inside source list NAT-INSIDE interface GigabitEthernet0/0/0 overload
+ip route 0.0.0.0 0.0.0.0 172.17.9.14
+ip route 192.168.10.0 255.255.255.0 192.168.100.2
+ip route 192.168.20.0 255.255.255.0 192.168.100.2
+end
+-- checks: show ip interface brief | show ip dhcp binding | show ip dhcp pool | show ip nat translations | show ip route
+
+===== TEST STEPS
+# 1. Cables (before anything else)
+  R1 :: show ip interface brief  => G0/0/0, G0/0/1: up / up
+  DSW1 :: show interfaces status | include connected  => G1/0/1, G1/0/24 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors.
+  SW1 :: show interfaces status | include connected  => G1/0/1, G1/0/12, G1/0/13, G1/0/24 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors. Check the Vlan column: G1/0/1 = VLAN 10 (PC-A), G1/0/12 = VLAN 10 (SRV1), G1/0/13 = VLAN 20 (PC-B). A PC port still showing VLAN 1 means the paste lost lines: paste that switch's block again.
+# 2. Every link, device to device
+  R1 :: ping 192.168.100.2  => !!!!!  DSW1 G1/0/1
+# 3. Internet through NAT
+  R1 :: ping 172.17.9.14  => !!!!!  If it fails: the ISP cable goes in the first left-most ID port on the rack panel (ISP1, Lab 1.6 Appendix A).
+  R1 :: ping 8.8.8.8 source GigabitEthernet0/0/1  => .....  with PAT on the ISP interface this fails on the SSNL racks (the ISP only carries the public block to the Internet). Ping the ISP 172.17.9.14 instead: that must reply.
+  DSW1 :: ping 8.8.8.8  => .....  with PAT on the ISP interface this fails on the SSNL racks (the ISP only carries the public block to the Internet). Ping the ISP 172.17.9.14 instead: that must reply.
+  R1 :: show ip nat translations  => inside addresses shown as 172.17.9.13 (PAT on the ISP interface)
+# 4. PCs (Wi-Fi OFF on every PC that is cabled to the rack)
+  PC on SW1 G1/0/1 (VLAN 10) :: ipconfig /release · ipconfig /renew · ping 192.168.10.1 · ping 8.8.8.8  => an address in 192.168.10.0/24, gateway 192.168.10.1. Replies. (ping 8.8.8.8 fails on the SSNL racks with PAT on the ISP interface; ping the ISP instead.)
+  PC on SW1 G1/0/13 (VLAN 20) :: ipconfig /release · ipconfig /renew · ping 192.168.20.1 · ping 8.8.8.8  => an address in 192.168.20.0/24, gateway 192.168.20.1. Replies. (ping 8.8.8.8 fails on the SSNL racks with PAT on the ISP interface; ping the ISP instead.)
+  SRV1 :: ping 192.168.10.1 · ping 8.8.8.8  => Replies.
+  PC on SW1 G1/0/13 (VLAN 20) :: ping 192.168.10.5  => Replies from SRV1 in VLAN 10: routing between the VLANs works. If only this fails, turn off the Windows firewall on SRV1.
+  proof SW1 :: show ip arp inspection vlan 10  => Configuration Enabled, Operation Active. During an attack: show ip arp inspection statistics shows drops
+  proof SW1 :: show ip arp inspection vlan 10  => Configuration Enabled, Operation Active. During an attack: show ip arp inspection statistics shows drops
+  proof SW1 :: show errdisable recovery  => the causes you use say Enabled; Timer interval: 120 seconds
+  proof SW1 :: show ip arp inspection interfaces  => Rate (pps) 10 on the untrusted PC ports

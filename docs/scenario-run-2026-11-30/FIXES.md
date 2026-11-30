@@ -1,0 +1,58 @@
+# Scenario run and fixes, Mon 30 Nov 2026 (evening)
+
+## The run
+- 46 practice scenarios (a friend's set) plus the photo of the ICT1013 Rack 6E Question 1.
+- 6 builder agents drove the tool as a student would. They read only the question parts, pasted the question and table, and recorded their hand steps.
+- 6 grader agents (on another model) graded each output against the paper, the lab text and RACK-FACTS.md.
+- Before the fixes: 16 PASS and 30 FAIL. Most FAILs were invented papers asking for things no past paper asks: object groups, time ranges, several parser views, renamed NetFlow objects, L3 EtherChannel.
+- Per-scenario files: `solutions/<name>/` holds builder.txt, notes.md and grade.md. Outputs after the fixes are in `after-fix/`.
+
+## Fixes made (approved: groups A and B)
+1. **Question paste: port ranges went on the wrong switch.**
+   - The range now goes to the switch named next to it: inside "(VLAN 10, SW1 ports ...)", between the range and its VLAN, after it in the same sentence ("... on access switch SW1"), or just before it ("On SW1 and on SW2, ports ...").
+   - "or G1/0/11 - 20 (VLAN 20)" without the word "port" is read too.
+   - If the tool still has to guess, it says which switch it chose.
+   - `rangetest.js` compares the paste against every scenario's answers: before, 8 matched and 22 were wrong or incomplete; after, 23 match and none are on the wrong switch. The remaining differences are single ports or ranges the paper gives in parts 2 and 3.
+2. **New warning:** a PC port range that covers a cabled uplink, or a port with a typed address (the range used to turn the trunk or routed link into an access port silently).
+3. **NTP server typed as a name** (0.sg.pool.ntp.org) on the edge router.
+   - It is now treated as an Internet source: no `ntp authenticate`, no key on the line, `ntp source <inside port>`, `ip name-server`, and `ip domain lookup source-interface <inside port>`.
+   - It comes with a warning to use an IP address if the name does not resolve. A name typed on any other device gets a warning to type the IP.
+4. **Typed Appendix A** is no longer reset when the next question ("Rack 1C ...") is pasted.
+5. **NAT fallback to PAT on the ISP interface** (no public block known) now gives the rack warning. With interface PAT, the test steps no longer promise `ping 8.8.8.8` or pool addresses.
+6. **`DSW1 | VLAN 10 | IP | mask` table rows** now set that SVI's address, and the VLAN gateway if it is still empty. A `SW1 | VLAN 99 | IP` row fills the switch's management VLAN and IP.
+7. **DHCP keep-out addresses.**
+   - Each VLAN row on the Addresses step has a "DHCP keep out" box (`.1-.10, .250-.254, first 20` or full addresses). Its addresses are added to `ip dhcp excluded-address`.
+   - The question paste fills the box from "the addresses X to Y are kept / reserved / not handed out" and "the first N addresses ... are not handed out".
+8. **More question wording is recognised:**
+   - "functions as / acts as / is the DHCP server"
+   - "recover automatically / by itself after N seconds"
+   - "spoofed source addresses from the Internet" (bogon list in on the edge router)
+   - "port must stay up ... logged" (violation restrict)
+   - NTP key number and key text
+9. **`violation restrict` / `protect` is now printed on IP + MAC spoofing ranges** (it used to be printed only with MAC flooding).
+10. **NTP key number box** in "Names and secrets", next to the NTP key text. It is used on every `ntp authentication-key`, `trusted-key` and `server ... key` line.
+11. **Warnings for planted mistakes:**
+    - A native VLAN that is in use. The native lines then do not rename that VLAN, and the duplicate in the allowed list is gone.
+    - A static NAT or pool address outside the typed public block.
+    - A management VRF on a port that carries the data network.
+12. **Test steps:** "PC in VLAN a pings the static PC in VLAN b" (e.g. PC-A pings PC-B).
+13. **"Rack1C-Time" no longer reads as "Rack 1C".**
+
+## Regression
+- All older test scripts (tests, scen, hosts, fwt3, fix1130, set4tbl, py8, audfix, roas, aud2, ospf, ec, usable, nonat, upd, xfix, sw2bug, more, mop, extra, t2) give the same output; only timings differ.
+- The UI tests (smoke, aclui, fwt3ui, isp2ui, usableui) report no page errors.
+- The ten past papers PY1-PY10 and Paper D, built again by the audit scripts, give the same configs as before. The only change is the new "pings the static PC" test row.
+
+## Not done (group C and the "skip" list)
+- Management VLAN SVI / HSRP / `ip default-gateway` on access switches
+- AAA extras
+- Object groups and time ranges
+- Several views
+- NetFlow names
+- L3 EtherChannel
+- NAT without overload
+- Per-VLAN "no Internet"
+- Renamed filters
+- VLAN names
+- Per-range port-security maximum
+- Relay-side Option 82

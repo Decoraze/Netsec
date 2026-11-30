@@ -1,0 +1,452 @@
+SCENARIO: v3-mix1-q3
+TOOL: ict2217-topology-config-builder.html @ 8c62da0 (EtherChannel, final 30 Nov) (engine driven by node, not the page)
+
+STEPS (everything done in the builder, in order)
+  RACK 1C, ISP1
+  DEVICE router R1
+  DEVICE l3sw DSW1
+  DEVICE l3sw DSW2
+  DEVICE l2sw SW1
+  DEVICE pc PC-A
+  DEVICE pc PC-B
+  CABLE R1 G0/0/0 - DSW1 G1/0/1
+  CABLE R1 G0/0/1 - DSW2 G1/0/1
+  CABLE DSW1 G1/0/23 - DSW2 G1/0/23
+  CABLE DSW1 G1/0/24 - SW1 G1/0/23
+  CABLE DSW2 G1/0/24 - SW1 G1/0/24
+  CABLE SW1 G1/0/2 - PC-A NIC
+  CABLE SW1 G1/0/15 - PC-B NIC
+  RANGE SW1 G1/0/1-10 = VLAN 10
+  RANGE SW1 G1/0/11-20 = VLAN 20
+  QUESTION pasted. Builder ticked: Rack 1C → Appendix A set | DSW2: ports G1/0/1-10 = VLAN 10 | DSW2: ports G1/0/11-20 = VLAN 20 | R1 = DHCP server | SW1 / VLAN 10 → DHCP starvation | SW1 / VLAN 20 → IP + MAC spoofing
+    hint: Redundancy: the tool ticks it by itself when two L3 switches share the VLANs or the switches form a loop.
+  TABLE ok  | R1 | G0/0/0 | 10.0.1.1 | 255.255.255.252 | - | - |  ->  R1 G0/0/0 = 10.0.1.1/30
+  TABLE ok  | R1 | G0/0/1 | 10.0.2.1 | 255.255.255.252 | - | - |  ->  R1 G0/0/1 = 10.0.2.1/30
+  TABLE ok  | DSW1 | G1/0/1 | Suitable IP | 255.255.255.252 | - | - |  ->  DSW1 G1/0/1: filled in automatically (suitable IP)
+  TABLE ok  | DSW2 | G1/0/1 | Suitable IP | 255.255.255.252 | - | - |  ->  VLAN 10 on DSW2: DHCP /30
+  TABLE ok  | PC-A | NIC | DHCP | 255.255.255.0 | 192.168.10.254 | 8.8.8.8 |  ->  PC-A: DHCP client (VLAN 10 on DHCP)
+  TABLE ok  | PC-B | NIC | 192.168.20.50 | 255.255.255.0 | 192.168.20.254 | 8.8.8.8 |  ->  PC-B = 192.168.20.50/24. VLAN 20 set to static: no DHCP pool or relay for it. If other PCs in VLAN 20 use DHCP, set it back to DHCP in the grid
+  BY HAND: DSW2: delete the port ranges G1/0/1-10 (VLAN 10) and G1/0/11-20 (VLAN 20) that the question paste added there (the paper puts them on SW1)
+  BY HAND: VLAN 20 {"mode":"dhcp"}
+  BY HAND: SW1: "Auto-recover after (s)" = 60 (Q1 attack 1)
+  BY HAND: SW1: "DHCP rate limit" = 3 (Q1 part 3)
+  BY HAND: SW1: port-security "Violation" = restrict (Q1 attack 2: drop and log, the port stays up)
+  BY HAND: SW1: "Hosts with a static IP" add PC-B 192.168.20.50, MAC 3C52.82AA.2050, VLAN 20, port G1/0/15 (Q1 part 3)
+  DEVICE router R2
+  DEVICE fw FW1
+  DEVICE pc PC-C
+  DEVICE isp ISP
+  CABLE R2 G0/0/0 - ISP NIC
+  CABLE R2 G0/0/1 - FW1 E1/1
+  CABLE FW1 E1/4 - PC-C NIC
+  QUESTION pasted. Builder ticked: Rack 1C → Appendix A set | PC-C = web server (reachable from outside) | FW1 → Slowloris defence
+    hint: Syslog / NTP / NetFlow / views / privilege / VRF mentioned: tick them under Topic 3 on the device.
+  TABLE ok  | R2 | G0/0/0 | Refer to Appendix A | Refer to Appendix A | - | - |  ->  R2 G0/0/0: filled in automatically (Appendix A)
+  TABLE ok  | R2 | G0/0/1 | Suitable IP | 255.255.255.252 | - | - |  ->  R2 G0/0/1: filled in automatically (suitable IP)
+  TABLE ok  | FW1 | E1/1 | 192.168.100.1 | 255.255.255.252 | - | - |  ->  FW1 E1/1 = 192.168.100.1/30
+  TABLE ok  | FW1 | E1/4 | Suitable IP | 255.255.255.240 | - | - |  ->  FW1 E1/4: filled in automatically (suitable IP)
+  TABLE BAD | PC-C | NIC | 192.168.50.10 | 255.255.255.240 | FW1 E1/4 | 8.8.8.8 |  ->  no switch has a port range for E1/4 yet. Right-click the switch, add the range, then press Apply again
+  BY HAND: grid PC-C NIC = 192.168.50.10/28
+  BY HAND: R2: tick "Inside users spoofing IPs out to the Internet (ANTI-SPOOF)" (Q2 attack 2)
+  BY HAND: Appendix A typed by hand: web server static at the FIRST usable public address (.25), shared pool = the LAST TWO usable (.29 - .30)
+  BY HAND: FW1: Slowloris "Max per client" = 15 (Q2 part 3)
+  BY HAND: PC-C: tick the Syslog server role
+  BY HAND: R2 Topic 3: Syslog on, level 4 warnings and above, timestamps on
+  BY HAND: R2 Topic 3: NTP client of 0.sg.pool.ntp.org, "Authenticated (key 1)" left ticked
+  BY HAND: FW1 Topic 3: NTP client, server box on auto (R2), "Authenticated (key 1)" ticked
+  BY HAND: Names and secrets: NTP key = Rack1C-Time
+  TO UPDATE: earlier questions are now on the devices (baseline taken); only new lines are pasted from here
+  CABLE FW1 E1/5 - DSW1 G1/0/5
+  QUESTION pasted. Builder ticked: Rack 1C → Appendix A set | DSW1: ports G1/0/1-10 = VLAN 10 | PC-C = web server (reachable from outside) (already set)
+  TABLE ok  | FW1 | E1/5 | 10.0.3.1 | 255.255.255.252 | - | - |  ->  FW1 E1/5 = 10.0.3.1/30
+  TABLE ok  | DSW1 | G1/0/5 | Suitable IP | 255.255.255.252 | - | - |  ->  VLAN 10 on DSW1: DHCP, gateway 192.168.10.254 /30, DNS 8.8.8.8
+  BY HAND: DSW1: delete the port range G1/0/1-10 (VLAN 10) that the question paste added there (the range is on SW1)
+  BY HAND: VLAN 10 {"prefix":"24"}
+  BY HAND: Appendix A typed by hand again (the Q3 paste "Rack 1C" put it back to the formula): static .25, pool .29 - .30 as in Q2
+
+WARNINGS (the builder's Checks tab)
+  none
+
+===== SW1 (access switch)
+enable
+configure terminal
+hostname SW1
+spanning-tree mode rapid-pvst
+vlan 10
+ name VLAN10
+ exit
+vlan 20
+ name VLAN20
+ exit
+ip dhcp snooping
+ip dhcp snooping vlan 10,20
+no ip dhcp snooping information option
+ip source binding 3C52.82AA.2050 vlan 20 192.168.20.50 interface GigabitEthernet1/0/15
+errdisable recovery cause psecure-violation
+errdisable recovery cause dhcp-rate-limit
+errdisable recovery interval 60
+interface range GigabitEthernet1/0/23 - 24
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20
+ ip dhcp snooping trust
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/1 - 10
+ switchport mode access
+ switchport access vlan 10
+ spanning-tree portfast
+ ip dhcp snooping limit rate 3
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/11 - 20
+ switchport mode access
+ switchport access vlan 20
+ spanning-tree portfast
+ switchport port-security
+ ip verify source mac-check
+ no shutdown
+ exit
+end
+-- checks: show vlan brief | show interfaces trunk | show ip dhcp snooping | show ip dhcp snooping binding | show interfaces status err-disabled | show ip verify source | show port-security interface GigabitEthernet1/0/11 | show spanning-tree vlan 10
+
+===== DSW1 (L3 distribution switch)
+enable
+configure terminal
+hostname DSW1
+ip routing
+spanning-tree mode rapid-pvst
+vlan 10
+ name VLAN10
+ exit
+vlan 20
+ name VLAN20
+ exit
+spanning-tree vlan 10,20 root primary
+interface GigabitEthernet1/0/1
+ no switchport
+ ip address 10.0.1.2 255.255.255.252
+ no shutdown
+ exit
+interface GigabitEthernet1/0/5
+ no switchport
+ ip address 10.0.3.2 255.255.255.252
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/23 - 24
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20
+ no shutdown
+ exit
+interface Vlan10
+ ip address 192.168.10.252 255.255.255.0
+ ip helper-address 10.0.1.1
+ standby 10 ip 192.168.10.254
+ standby 10 priority 110
+ standby 10 preempt
+ no shutdown
+ exit
+interface Vlan20
+ ip address 192.168.20.252 255.255.255.0
+ ip helper-address 10.0.1.1
+ standby 20 ip 192.168.20.254
+ standby 20 priority 110
+ standby 20 preempt
+ no shutdown
+ exit
+ip route 0.0.0.0 0.0.0.0 10.0.3.1
+ip route 10.0.2.0 255.255.255.252 192.168.10.253
+ip route 10.0.2.0 255.255.255.252 10.0.1.1
+end
+-- checks: show vlan brief | show ip interface brief | show interfaces trunk | show ip route | show spanning-tree vlan 10 | show standby brief
+
+===== DSW2 (L3 distribution switch)
+enable
+configure terminal
+hostname DSW2
+ip routing
+spanning-tree mode rapid-pvst
+vlan 10
+ name VLAN10
+ exit
+vlan 20
+ name VLAN20
+ exit
+spanning-tree vlan 10,20 root secondary
+interface GigabitEthernet1/0/1
+ no switchport
+ ip address 10.0.2.2 255.255.255.252
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/23 - 24
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20
+ no shutdown
+ exit
+interface Vlan10
+ ip address 192.168.10.253 255.255.255.0
+ ip helper-address 10.0.2.1
+ standby 10 ip 192.168.10.254
+ standby 10 preempt
+ no shutdown
+ exit
+interface Vlan20
+ ip address 192.168.20.253 255.255.255.0
+ ip helper-address 10.0.2.1
+ standby 20 ip 192.168.20.254
+ standby 20 preempt
+ no shutdown
+ exit
+ip route 0.0.0.0 0.0.0.0 192.168.10.252
+ip route 10.0.1.0 255.255.255.252 192.168.10.252
+ip route 10.0.1.0 255.255.255.252 10.0.2.1
+end
+-- checks: show vlan brief | show ip interface brief | show interfaces trunk | show ip route | show spanning-tree vlan 10 | show standby brief
+
+===== R1 (internal router, DHCP server)
+enable
+configure terminal
+hostname R1
+interface GigabitEthernet0/0/0
+ ip address 10.0.1.1 255.255.255.252
+ no shutdown
+ exit
+interface GigabitEthernet0/0/1
+ ip address 10.0.2.1 255.255.255.252
+ no shutdown
+ exit
+ip dhcp excluded-address 192.168.10.252 192.168.10.254
+ip dhcp pool VLAN10-POOL
+ network 192.168.10.0 255.255.255.0
+ default-router 192.168.10.254
+ dns-server 8.8.8.8
+ exit
+ip dhcp excluded-address 192.168.20.50
+ip dhcp excluded-address 192.168.20.252 192.168.20.254
+ip dhcp pool VLAN20-POOL
+ network 192.168.20.0 255.255.255.0
+ default-router 192.168.20.254
+ dns-server 8.8.8.8
+ exit
+ip route 0.0.0.0 0.0.0.0 10.0.1.2
+ip route 192.168.10.0 255.255.255.0 10.0.1.2
+ip route 192.168.10.0 255.255.255.0 10.0.2.2
+ip route 192.168.20.0 255.255.255.0 10.0.1.2
+ip route 192.168.20.0 255.255.255.0 10.0.2.2
+end
+-- checks: show ip interface brief | show ip dhcp binding | show ip dhcp pool | show ip route
+
+===== FW1 (firewall)
+enable
+configure terminal
+hostname FW1
+interface Vlan1
+ no nameif
+ no security-level
+ no ip address
+ exit
+clear configure nat
+interface Ethernet1/1
+ no switchport
+ nameif outside
+ security-level 0
+ ip address 192.168.100.1 255.255.255.252
+ no shutdown
+ exit
+interface Ethernet1/4
+ no switchport
+ nameif dmz
+ security-level 50
+ ip address 192.168.50.1 255.255.255.240
+ no shutdown
+ exit
+interface Ethernet1/5
+ no switchport
+ nameif inside
+ security-level 100
+ ip address 10.0.3.1 255.255.255.252
+ no shutdown
+ exit
+route outside 0.0.0.0 0.0.0.0 192.168.100.2
+route inside 10.0.1.0 255.255.255.252 10.0.3.2
+route inside 10.0.2.0 255.255.255.252 10.0.3.2
+route inside 192.168.10.0 255.255.255.0 10.0.3.2
+route inside 192.168.20.0 255.255.255.0 10.0.3.2
+access-list OUTSIDE-IN extended permit tcp any host 192.168.50.10 eq www
+access-list OUTSIDE-IN extended permit udp host 192.168.100.2 host 192.168.50.10 eq syslog
+access-group OUTSIDE-IN in interface outside
+access-list WEB-TRAFFIC extended permit tcp any host 192.168.50.10 eq www
+class-map WEB-CLASS
+ match access-list WEB-TRAFFIC
+ exit
+policy-map WEB-POLICY
+ class WEB-CLASS
+  set connection conn-max 100 per-client-max 15
+  exit
+ exit
+service-policy WEB-POLICY interface outside
+policy-map global_policy
+ class inspection_default
+  inspect icmp
+  exit
+ exit
+ntp authentication-key 1 md5 Rack1C-Time
+ntp trusted-key 1
+ntp authenticate
+ntp server 192.168.100.2 key 1 source outside
+end
+-- checks: show interface ip brief | show nameif | show route | show access-list | show conn | show service-policy interface outside | show ntp status
+
+===== R2 (edge router (ISP link, NAT))
+enable
+configure terminal
+hostname R2
+ip access-list extended ANTI-SPOOF
+ 10 permit ip 192.168.50.0 0.0.0.15 any
+ 20 permit ip 10.0.1.0 0.0.0.3 any
+ 30 permit ip 10.0.2.0 0.0.0.3 any
+ 40 permit ip 192.168.100.0 0.0.0.3 any
+ 50 permit ip 10.0.3.0 0.0.0.3 any
+ 60 permit ip 192.168.10.0 0.0.0.255 any
+ 70 permit ip 192.168.20.0 0.0.0.255 any
+ 100 deny ip any any log
+ exit
+interface GigabitEthernet0/0/0
+ ip address 172.17.9.13 255.255.255.252
+ ip nat outside
+ no shutdown
+ exit
+interface GigabitEthernet0/0/1
+ ip address 192.168.100.2 255.255.255.252
+ ip nat inside
+ ip access-group ANTI-SPOOF in
+ no shutdown
+ exit
+ip access-list standard NAT-INSIDE
+ permit 192.168.50.0 0.0.0.15
+ permit 10.0.1.0 0.0.0.3
+ permit 10.0.2.0 0.0.0.3
+ permit 192.168.100.0 0.0.0.3
+ permit 10.0.3.0 0.0.0.3
+ permit 192.168.10.0 0.0.0.255
+ permit 192.168.20.0 0.0.0.255
+ exit
+ip nat pool PUBLIC 203.149.210.29 203.149.210.30 netmask 255.255.255.248
+ip nat inside source list NAT-INSIDE pool PUBLIC overload
+ip nat inside source static 192.168.50.10 203.149.210.25
+ip route 0.0.0.0 0.0.0.0 172.17.9.14
+ip route 192.168.50.0 255.255.255.240 192.168.100.1
+ip route 10.0.1.0 255.255.255.252 192.168.100.1
+ip route 10.0.2.0 255.255.255.252 192.168.100.1
+ip route 10.0.3.0 255.255.255.252 192.168.100.1
+ip route 192.168.10.0 255.255.255.0 192.168.100.1
+ip route 192.168.20.0 255.255.255.0 192.168.100.1
+service timestamps log datetime msec
+logging host 192.168.50.10
+logging trap warnings
+ntp authentication-key 1 md5 Rack1C-Time
+ntp trusted-key 1
+ntp authenticate
+ntp server 0.sg.pool.ntp.org key 1
+end
+-- checks: show ip interface brief | show access-lists | show ip nat translations | show ip route | show logging | show ntp status | show ntp associations
+
+##### TO UPDATE (only the new or changed lines the student pastes on top of the earlier questions; "Show only the new lines" ticked)
+
+===== UPDATE DSW1
+interface GigabitEthernet1/0/5
+ no switchport
+ ip address 10.0.3.2 255.255.255.252
+ no shutdown
+ exit
+ip route 0.0.0.0 0.0.0.0 10.0.3.1
+
+===== UPDATE DSW2
+ip route 0.0.0.0 0.0.0.0 192.168.10.252
+
+===== UPDATE R1
+ip route 0.0.0.0 0.0.0.0 10.0.1.2
+
+===== UPDATE FW1
+interface Vlan1
+ no nameif
+ no security-level
+ no ip address
+ exit
+interface Ethernet1/5
+ no switchport
+ nameif inside
+ security-level 100
+ ip address 10.0.3.1 255.255.255.252
+ no shutdown
+ exit
+route inside 10.0.1.0 255.255.255.252 10.0.3.2
+route inside 10.0.2.0 255.255.255.252 10.0.3.2
+route inside 192.168.10.0 255.255.255.0 10.0.3.2
+route inside 192.168.20.0 255.255.255.0 10.0.3.2
+
+===== UPDATE R2
+no ip access-list extended ANTI-SPOOF
+ip access-list extended ANTI-SPOOF
+ 10 permit ip 192.168.50.0 0.0.0.15 any
+ 20 permit ip 10.0.1.0 0.0.0.3 any
+ 30 permit ip 10.0.2.0 0.0.0.3 any
+ 40 permit ip 192.168.100.0 0.0.0.3 any
+ 50 permit ip 10.0.3.0 0.0.0.3 any
+ 60 permit ip 192.168.10.0 0.0.0.255 any
+ 70 permit ip 192.168.20.0 0.0.0.255 any
+ 100 deny ip any any log
+ exit
+ip access-list standard NAT-INSIDE
+ permit 10.0.1.0 0.0.0.3
+ permit 10.0.2.0 0.0.0.3
+ permit 10.0.3.0 0.0.0.3
+ permit 192.168.10.0 0.0.0.255
+ permit 192.168.20.0 0.0.0.255
+ exit
+ip route 10.0.1.0 255.255.255.252 192.168.100.1
+ip route 10.0.2.0 255.255.255.252 192.168.100.1
+ip route 10.0.3.0 255.255.255.252 192.168.100.1
+ip route 192.168.10.0 255.255.255.0 192.168.100.1
+ip route 192.168.20.0 255.255.255.0 192.168.100.1
+
+===== TEST STEPS
+# 1. Cables (before anything else)
+  R1 :: show ip interface brief  => G0/0/0, G0/0/1: up / up
+  DSW1 :: show interfaces status | include connected  => G1/0/1, G1/0/5, G1/0/23, G1/0/24 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors.
+  DSW2 :: show interfaces status | include connected  => G1/0/1, G1/0/23, G1/0/24 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors.
+  SW1 :: show interfaces status | include connected  => G1/0/2, G1/0/15, G1/0/23, G1/0/24 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors. Check the Vlan column: G1/0/2 = VLAN 10 (PC-A), G1/0/15 = VLAN 20 (PC-B). A PC port still showing VLAN 1 means the paste lost lines: paste that switch's block again.
+  R2 :: show ip interface brief  => G0/0/0, G0/0/1: up / up
+  FW1 :: show interface ip brief  => E1/1, E1/4, E1/5: up / up
+# 2. Every link, device to device
+  R1 :: ping 10.0.1.2  => !!!!!  DSW1 G1/0/1
+  R1 :: ping 10.0.2.2  => !!!!!  DSW2 G1/0/1
+  FW1 :: ping 192.168.100.2  => !!!!!  R2 G0/0/1
+  FW1 :: ping 192.168.50.10  => !!!!!  PC-C (works once that PC is set up)
+  FW1 :: ping 10.0.3.2  => !!!!!  DSW1 G1/0/5
+  DSW1 :: show standby brief  => every group says Active on one L3 switch and Standby on the other. None says Init.
+  DSW2 :: show standby brief  => every group says Active on one L3 switch and Standby on the other. None says Init.
+# 3. Internet through NAT
+  R2 :: ping 172.17.9.14  => !!!!!  If it fails: the ISP cable goes in the first left-most ID port on the rack panel (ISP1, Lab 1.6 Appendix A).
+  R2 :: ping 8.8.8.8 source GigabitEthernet0/0/1  => !!!!!  A plain "ping 8.8.8.8" typed on R2 fails and that is normal: it leaves with the ISP-link address, which NAT does not translate.
+  R1 :: ping 8.8.8.8  => !!!!!
+  DSW1 :: ping 8.8.8.8  => !!!!!
+  DSW2 :: ping 8.8.8.8  => !!!!!
+  FW1 :: ping 8.8.8.8  => !!!!!
+  R2 :: show ip nat translations  => inside addresses shown as 203.149.210.29 to 203.149.210.30; the web server always as 203.149.210.25
+# 4. PCs (Wi-Fi OFF on every PC that is cabled to the rack)
+  PC on SW1 G1/0/1 (VLAN 10) :: ipconfig /release · ipconfig /renew · ping 192.168.10.254 · ping 8.8.8.8  => an address in 192.168.10.0/24, gateway 192.168.10.254. Replies.
+  PC on SW1 G1/0/11 (VLAN 20) :: ipconfig /release · ipconfig /renew · ping 192.168.20.254 · ping 8.8.8.8  => an address in 192.168.20.0/24, gateway 192.168.20.254. Replies.
+  PC-B :: ping 192.168.20.254 · ping 8.8.8.8  => Replies.
+  PC-C :: ping 192.168.50.1 · ping 8.8.8.8  => Replies.
+  A PC outside the rack (campus Wi-Fi) :: browse to http://203.149.210.25  => the web page of PC-C
+# 5. One L3 switch down (pull its cables, do not power it off)
+  DSW1 down :: Unplug at DSW1: G1/0/1, G1/0/5, G1/0/23, G1/0/24. Wait 15 seconds. PC: ipconfig /release · ipconfig /renew · ping 10.0.2.1. On DSW2: show standby brief  => The PC still gets an address and pings. DSW2 says Active for every group. Plug the cables back and wait 30 seconds before the next test.
+  DSW2 down :: Unplug at DSW2: G1/0/1, G1/0/23, G1/0/24. Wait 15 seconds. PC: ipconfig /release · ipconfig /renew · ping 10.0.1.1. On DSW1: show standby brief  => The PC still gets an address and pings. DSW1 says Active for every group. Plug the cables back and wait 30 seconds before the next test.
+  proof SW1 :: show ip dhcp snooping  => snooping on VLAN 10; rate limit 3 on G1/0/1-10; uplinks trusted
+  proof SW1 :: show ip verify source  => filter type ip-mac on G1/0/11-20, with the PC's leased address
+  proof SW1 :: show port-security interface GigabitEthernet1/0/11  => Port Security Enabled
+  proof SW1 :: show errdisable recovery  => the causes you use say Enabled; Timer interval: 60 seconds
+  proof FW1 :: show service-policy interface outside  => WEB-POLICY: conn-max and per-client-max, with counters
+  proof FW1 :: show ntp status  => Clock is synchronized, with a stratum one higher than its server. show ntp associations: a * in front of the server. On the firewall the * can lag a few minutes behind the status line: it jumps its clock first (seen on rack 1D).
+  proof R2 :: show access-lists ANTI-SPOOF  => permits for the real inside subnets; the deny line counts spoofed packets
+  proof R2 :: show ntp status  => Clock is synchronized, with a stratum one higher than its server. show ntp associations: a * in front of the server. Allow 1 to 3 minutes after pasting.

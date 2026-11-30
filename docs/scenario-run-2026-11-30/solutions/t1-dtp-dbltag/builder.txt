@@ -1,0 +1,161 @@
+SCENARIO: t1-dtp-dbltag
+TOOL: ict2217-topology-config-builder.html @ 8c62da0 (EtherChannel, final 30 Nov) (engine driven by node, not the page)
+
+STEPS (everything done in the builder, in order)
+  DEVICE router R1
+  DEVICE l3sw DSW1
+  DEVICE l2sw SW1
+  DEVICE pc PC-A
+  DEVICE pc PC-B
+  CABLE R1 G0/0/0 - DSW1 G1/0/13
+  CABLE DSW1 G1/0/24 - SW1 G1/0/24
+  CABLE SW1 G1/0/2 - PC-A NIC
+  CABLE SW1 G1/0/10 - PC-B NIC
+  RANGE SW1 G1/0/1-8 = VLAN 30
+  RANGE SW1 G1/0/9-16 = VLAN 40
+  QUESTION pasted. Builder ticked: SW1: ports G1/0/1 - 8 = VLAN 30 (already set) | SW1: ports G1/0/9 - 16 = VLAN 40 (already set) | R1 = DHCP server | SW1 / VLAN 30 → Switch spoofing (DTP) | SW1 / VLAN 40 → Switch spoofing (DTP) | SW1 → Double tagging (native VLAN 999 on all trunks)
+  TABLE ok  | R1     | G0/0/0    | 10.30.0.1    | /30           | -               | -       |  ->  R1 G0/0/0 = 10.30.0.1/30
+  TABLE ok  | DSW1   | G1/0/13   | Suitable IP  | Suitable Mask | -               | -       |  ->  DSW1 G1/0/13: filled in automatically (suitable IP)
+  TABLE BAD |        | VLAN 30   | 192.168.30.1 | /24           | -               | -       |  ->  no interface name found in this line
+  TABLE BAD |        | VLAN 40   | 192.168.40.1 | /24           | -               | -       |  ->  no interface name found in this line
+  TABLE ok  | PC-A   | NIC       | DHCP         | /24           | 192.168.30.1    | 8.8.8.8 |  ->  PC-A: DHCP client (VLAN 30 on DHCP)
+  TABLE ok  | PC-B   | NIC       | DHCP         | /24           | 192.168.40.1    | 8.8.8.8 |  ->  PC-B: DHCP client (VLAN 40 on DHCP)
+  BY HAND: Options: tick OSPF (area 0) (the paper: "Use OSPF (area 0) on R1 and DSW1")
+  BY HAND: SW1: native VLAN box = 999 (double tagging: "Use VLAN 999 as the native VLAN of the trunk")
+  BY HAND: SW1: tick "Shut unused ports", unused VLAN box = 99 (the paper: shut all unused ports and place them in VLAN 99)
+
+WARNINGS (the builder's Checks tab)
+  none
+
+===== SW1 (access switch)
+enable
+configure terminal
+hostname SW1
+vlan 30
+ name VLAN30
+ exit
+vlan 40
+ name VLAN40
+ exit
+vlan 999
+ name NATIVE-UNUSED
+ exit
+vlan 99
+ name UNUSED
+ exit
+vlan dot1q tag native
+interface GigabitEthernet1/0/24
+ switchport mode trunk
+ switchport trunk allowed vlan 30,40,999
+ switchport nonegotiate
+ switchport trunk native vlan 999
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/1 - 8
+ switchport mode access
+ switchport access vlan 30
+ spanning-tree portfast
+ switchport nonegotiate
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/9 - 16
+ switchport mode access
+ switchport access vlan 40
+ spanning-tree portfast
+ switchport nonegotiate
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/17 - 23
+ switchport mode access
+ switchport access vlan 99
+ shutdown
+ exit
+end
+-- checks: show vlan brief | show interfaces trunk
+
+===== DSW1 (L3 distribution switch)
+enable
+configure terminal
+hostname DSW1
+ip routing
+vlan 30
+ name VLAN30
+ exit
+vlan 40
+ name VLAN40
+ exit
+vlan 999
+ name NATIVE-UNUSED
+ exit
+vlan dot1q tag native
+interface GigabitEthernet1/0/13
+ no switchport
+ ip address 10.30.0.2 255.255.255.252
+ no shutdown
+ exit
+interface GigabitEthernet1/0/24
+ switchport mode trunk
+ switchport trunk allowed vlan 30,40,999
+ switchport trunk native vlan 999
+ no shutdown
+ exit
+interface Vlan30
+ ip address 192.168.30.1 255.255.255.0
+ ip helper-address 10.30.0.1
+ no shutdown
+ exit
+interface Vlan40
+ ip address 192.168.40.1 255.255.255.0
+ ip helper-address 10.30.0.1
+ no shutdown
+ exit
+router ospf 1
+ network 192.168.30.0 0.0.0.255 area 0
+ network 192.168.40.0 0.0.0.255 area 0
+ network 10.30.0.0 0.0.0.3 area 0
+ passive-interface Vlan30
+ passive-interface Vlan40
+ exit
+end
+-- checks: show vlan brief | show ip interface brief | show interfaces trunk | show ip ospf neighbor | show ip route ospf
+
+===== R1 (internal router, DHCP server)
+enable
+configure terminal
+hostname R1
+interface GigabitEthernet0/0/0
+ ip address 10.30.0.1 255.255.255.252
+ no shutdown
+ exit
+ip dhcp excluded-address 192.168.30.1
+ip dhcp pool VLAN30-POOL
+ network 192.168.30.0 255.255.255.0
+ default-router 192.168.30.1
+ dns-server 8.8.8.8
+ exit
+ip dhcp excluded-address 192.168.40.1
+ip dhcp pool VLAN40-POOL
+ network 192.168.40.0 255.255.255.0
+ default-router 192.168.40.1
+ dns-server 8.8.8.8
+ exit
+router ospf 1
+ network 10.30.0.0 0.0.0.3 area 0
+ exit
+end
+-- checks: show ip interface brief | show ip dhcp binding | show ip dhcp pool | show ip ospf neighbor | show ip route ospf
+
+===== TEST STEPS
+# 1. Cables (before anything else)
+  R1 :: show ip interface brief  => G0/0/0: up / up
+  DSW1 :: show interfaces status | include connected  => G1/0/13, G1/0/24 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors.
+  SW1 :: show interfaces status | include connected  => G1/0/2, G1/0/10, G1/0/24 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors. Check the Vlan column: G1/0/2 = VLAN 30 (PC-A), G1/0/10 = VLAN 40 (PC-B). A PC port still showing VLAN 1 means the paste lost lines: paste that switch's block again.
+# 2. Every link, device to device
+  R1 :: ping 10.30.0.2  => !!!!!  DSW1 G1/0/13
+# 4. PCs (Wi-Fi OFF on every PC that is cabled to the rack)
+  PC on SW1 G1/0/1 (VLAN 30) :: ipconfig /release · ipconfig /renew · ping 192.168.30.1  => an address in 192.168.30.0/24, gateway 192.168.30.1. Replies.
+  PC on SW1 G1/0/9 (VLAN 40) :: ipconfig /release · ipconfig /renew · ping 192.168.40.1  => an address in 192.168.40.0/24, gateway 192.168.40.1. Replies.
+  proof SW1 :: show interfaces GigabitEthernet1/0/1 switchport  => Administrative Mode: static access, Negotiation of Trunking: Off
+  proof SW1 :: show interfaces GigabitEthernet1/0/9 switchport  => Administrative Mode: static access, Negotiation of Trunking: Off
+  proof SW1 :: show interfaces trunk  => Native vlan 999 on every trunk, and that VLAN has no PC ports
+  proof SW1 :: show interfaces status  => every unused port says disabled, in VLAN 99

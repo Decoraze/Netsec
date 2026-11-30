@@ -1,0 +1,119 @@
+SCENARIO: v3-t2-q2-fw-scan-pat-1c
+TOOL: ict2217-topology-config-builder.html @ unknown (engine driven by node, not the page)
+
+STEPS (everything done in the builder, in order)
+  RACK 1C, ISP1
+  DEVICE router R2
+  DEVICE fw FW1
+  DEVICE pc PC-A
+  DEVICE pc PC-B
+  DEVICE isp ISP
+  CABLE R2 G0/0/0 - ISP NIC
+  CABLE R2 G0/0/1 - FW1 E1/1
+  CABLE FW1 E1/3 - PC-B NIC
+  CABLE FW1 E1/5 - PC-A NIC
+  QUESTION pasted. Builder ticked: PC-B = web server (reachable from outside) | FW1 → Ping sweep / port scan defence
+    hint: Appendix A with no rack named: rack 1C is used. Change it in step 3 if needed.
+    hint: Internet access: NAT and routes are written automatically once an ISP is cabled to the edge device.
+  TABLE ok  | R2 | G0/0/0 | Refer to Appendix A | Refer to Appendix A | - | - |  ->  R2 G0/0/0: filled in automatically (Appendix A)
+  TABLE ok  | R2 | G0/0/1 | Suitable IP | 255.255.255.252 | - | - |  ->  R2 G0/0/1: filled in automatically (suitable IP)
+  TABLE ok  | FW1 | E1/1 | 192.168.31.6 | 255.255.255.252 | - | - |  ->  FW1 E1/1 = 192.168.31.6/30
+  TABLE ok  | FW1 | E1/3 | Suitable IP | 255.255.255.240 | - | - |  ->  FW1 E1/3: filled in automatically (suitable IP)
+  TABLE ok  | FW1 | E1/5 | 192.168.35.1 | 255.255.255.0 | - | - |  ->  FW1 E1/5 = 192.168.35.1/24
+  TABLE ok  | PC-A | NIC | 192.168.35.10 | 255.255.255.0 | 192.168.35.1 | 8.8.8.8 |  ->  PC-A = 192.168.35.10/24
+  TABLE ok  | PC-B | NIC | 192.168.33.18 | 255.255.255.240 | 192.168.33.30 | 8.8.8.8 |  ->  PC-B = 192.168.33.18/28
+  BY HAND: grid FW1 E1/3 = 192.168.33.30/28
+  BY HAND: R2: tick "PAT on the ISP interface" (the paper: inside users share the address of R2 G0/0/0)
+  BY HAND: Appendix A typed by hand so the web server gets the FIRST usable public address (203.149.210.25)
+
+WARNINGS (the builder's Checks tab)
+  [R2] R2: PAT on the ISP interface address is accepted, but on the SSNL racks the ISP only carries the public block to the Internet (seen on rack 1D, 30 Nov). Inside hosts then reach the ISP but not 8.8.8.8. Use it only if the paper asks for it; otherwise leave it unticked so the public pool is used.
+
+===== FW1 (firewall)
+enable
+configure terminal
+hostname FW1
+interface Vlan1
+ no nameif
+ no security-level
+ no ip address
+ exit
+clear configure nat
+interface Ethernet1/1
+ no switchport
+ nameif outside
+ security-level 0
+ ip address 192.168.31.6 255.255.255.252
+ no shutdown
+ exit
+interface Ethernet1/3
+ no switchport
+ nameif dmz
+ security-level 50
+ ip address 192.168.33.30 255.255.255.240
+ no shutdown
+ exit
+interface Ethernet1/5
+ no switchport
+ nameif inside
+ security-level 100
+ ip address 192.168.35.1 255.255.255.0
+ no shutdown
+ exit
+route outside 0.0.0.0 0.0.0.0 192.168.31.5
+access-list OUTSIDE-IN extended permit tcp any host 192.168.33.18 eq www
+access-group OUTSIDE-IN in interface outside
+icmp deny any outside
+policy-map global_policy
+ class inspection_default
+  inspect icmp
+  exit
+ exit
+end
+-- checks: show interface ip brief | show nameif | show route | show access-list | show conn
+
+===== R2 (edge router (ISP link, NAT))
+enable
+configure terminal
+hostname R2
+interface GigabitEthernet0/0/0
+ ip address 172.17.9.13 255.255.255.252
+ ip nat outside
+ no shutdown
+ exit
+interface GigabitEthernet0/0/1
+ ip address 192.168.31.5 255.255.255.252
+ ip nat inside
+ no shutdown
+ exit
+ip access-list standard NAT-INSIDE
+ permit 192.168.33.16 0.0.0.15
+ permit 192.168.35.0 0.0.0.255
+ permit 192.168.31.4 0.0.0.3
+ exit
+ip nat inside source list NAT-INSIDE interface GigabitEthernet0/0/0 overload
+ip nat inside source static 192.168.33.18 203.149.210.25
+ip route 0.0.0.0 0.0.0.0 172.17.9.14
+ip route 192.168.33.16 255.255.255.240 192.168.31.6
+ip route 192.168.35.0 255.255.255.0 192.168.31.6
+end
+-- checks: show ip interface brief | show ip nat translations | show ip route
+
+===== TEST STEPS
+# 1. Cables (before anything else)
+  R2 :: show ip interface brief  => G0/0/0, G0/0/1: up / up
+  FW1 :: show interface ip brief  => E1/1, E1/3, E1/5: up / up
+# 2. Every link, device to device
+  FW1 :: ping 192.168.31.5  => .....  fails, and that is normal: the ping sweep defence (icmp deny any outside) also drops pings to and from the firewall's outside port. Check this link with show arp instead: an entry for the other end means the link works.
+  FW1 :: ping 192.168.33.18  => !!!!!  PC-B (works once that PC is set up)
+  FW1 :: ping 192.168.35.10  => !!!!!  PC-A (works once that PC is set up)
+# 3. Internet through NAT
+  R2 :: ping 172.17.9.14  => !!!!!  If it fails: the ISP cable goes in the first left-most ID port on the rack panel (ISP1, Lab 1.6 Appendix A).
+  R2 :: ping 8.8.8.8 source GigabitEthernet0/0/1  => !!!!!  A plain "ping 8.8.8.8" typed on R2 fails and that is normal: it leaves with the ISP-link address, which NAT does not translate.
+  FW1 :: ping 8.8.8.8  => .....  fails, and that is normal with the ping sweep defence on this firewall (icmp deny any outside drops the replies to its own pings). Test the Internet from a PC instead.
+  R2 :: show ip nat translations  => inside addresses shown as 203.149.210.25 to 203.149.210.29; the web server always as 203.149.210.25
+# 4. PCs (Wi-Fi OFF on every PC that is cabled to the rack)
+  PC-A :: ping 192.168.35.1 · ping 8.8.8.8  => Replies.
+  PC-B :: ping 192.168.33.30 · ping 8.8.8.8  => Replies.
+  A PC outside the rack (campus Wi-Fi) :: browse to http://203.149.210.25  => the web page of PC-B
+  proof FW1 :: show access-list  => only www to the web server is permitted from outside; everything else hits the implicit deny

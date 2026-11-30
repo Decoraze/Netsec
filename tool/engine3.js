@@ -59,7 +59,21 @@ function generate(C){
   C.dhcp.flows.forEach(function(f){ flow(f.from,f.srcIp,f.toIp,f.proto,f.port,f.what); });
   st.devices.forEach(function(d){ var t=T3[d.id]; if(!t) return; t.flows.forEach(function(f){ var sip=srcIpFor(d,f.toIp); if(!sip){ C.warn(d.name+' needs an IP address to reach '+f.toIp+' ('+f.what+').'+(d.type==='l2sw'?' Give it a management VLAN and IP.':''),d.name); return; } flow(d,sip,f.toIp,f.proto,f.port,f.what); }); });
   /* ---- shared pieces ---- */
+  /* addresses the paper keeps out of a DHCP pool: the VLAN's "keep out" box (".1-.10, .250-.254, first 20") and ranges read from the question */
+  function exclFor(s){ var net=s.net, out=[], bad=[], txt=[]; if(!net) return {nums:out,bad:bad,text:''}; var base=net.netn-(net.netn%256);
+    function addr(t){ t=String(t).trim(); if(/^\d+\.\d+\.\d+\.\d+$/.test(t)) return ip2n(t); var m=t.match(/^\.?(\d{1,3})$/); if(m&&+m[1]<=255) return base+(+m[1]); return null; }
+    function add(a,b,label){ if(a===null||b===null||b<a||b-a>4096){ bad.push(label); return; } if(a<=net.netn||b>=net.bcn){ if(b<=net.netn||a>=net.bcn){ bad.push(label); return; } a=Math.max(a,net.netn+1); b=Math.min(b,net.bcn-1); } for(var n=a;n<=b;n++) out.push(n); txt.push(n2ip(a)+(b!==a?' - '+n2ip(b):'')); }
+    var items=String((st.vlans[s.vlan]||{}).excl||'').split(/[,;]+/).map(function(x){return x.trim();}).filter(Boolean);
+    items.forEach(function(it){ var m;
+      if((m=it.match(/^first\s+(\d+)/i))) add(net.netn+1,net.netn+(+m[1]),it);
+      else if((m=it.match(/^last\s+(\d+)/i))) add(net.bcn-(+m[1]),net.bcn-1,it);
+      else if((m=it.match(/^(\S+?)\s*(?:-|to|–)\s*(\S+)$/i))) add(addr(m[1]),addr(m[2]),it);
+      else { var a=addr(it); add(a,a,it); } });
+    (st.exclPending||[]).forEach(function(x){ var a=ip2n(x.a), b=ip2n(x.b); if(a!==null&&b!==null&&a>net.netn&&b<net.bcn) add(a,b,x.a+'-'+x.b); });
+    return {nums:out,bad:bad,text:txt.join(', ')}; }
   function dhcpPools(K,d){ var ps=C.dhcp.pools[d.id]||[]; ps.forEach(function(s,i){ var used=[]; s.members.forEach(function(m){ var x=C.ip[m.key]; if(x&&x.ip) used.push(x.ipn); }); if(s.virt) used.push(ip2n(s.virt)); if(s.gw) used.push(ip2n(s.gw));
+      var ex=exclFor(s); ex.nums.forEach(function(n){ used.push(n); }); ex.bad.forEach(function(b){ C.warn('VLAN '+s.vlan+' DHCP keep-out "'+b+'" is not inside '+s.net.key+' (or not readable): it is left out.',d.name); });
+      if(ex.nums.length) C.note(K.name,'ip dhcp excluded-address (VLAN '+s.vlan+')','Kept out of the pool as the paper says: '+ex.text);
       used=uniq(used).sort(function(a,b){return a-b;}); var a0=null, pv=null; used.concat([null]).forEach(function(n){ if(a0===null){ a0=n; pv=n; return; } if(n!==null&&n===pv+1){ pv=n; return; } A(K,'ip dhcp excluded-address '+n2ip(a0)+(pv!==a0?' '+n2ip(pv):'')); a0=n; pv=n; });
       var vi=st.vlans[s.vlan]||{}, dns=String(vi.dns||'').trim(); if(!dns){ var dr=C.roleIp('dns'); if(dr.length&&dr[0].ip) dns=dr[0].ip; }
       A(K,'ip dhcp pool '+(s.vlan?'VLAN'+s.vlan+'-POOL':'LAN'+(i+1)+'-POOL')); A(K,' network '+s.net.net+' '+s.net.mask); if(s.gw) A(K,' default-router '+s.gw); if(dns) A(K,' dns-server '+dns); A(K,' exit'); });
@@ -99,14 +113,16 @@ function generate(C){
     var vl=vsort(uniq((trunks.length?comp.vlans:[]).filter(function(v){return v!=='1';}).concat(own)));
     var NAT=(comp.sw.filter(function(x){return x.cfg.dtag;}).map(function(x){return String(x.cfg.nativeVlan||'').trim();}).filter(function(v){return /^\d+$/.test(v);})[0])||'999';
     var UNU=/^\d+$/.test(String(cfg.unusedVlan||'').trim())?String(cfg.unusedVlan).trim():(comp.dtag?(NAT==='100'?'101':'100'):'999');
-    var allowed=vsort(uniq(comp.vlans)).concat(comp.dtag?[NAT]:[]);
+    var natInUse=comp.dtag&&comp.vlans.indexOf(NAT)>=0;
+    var allowed=vsort(uniq(comp.vlans.concat(comp.dtag?[NAT]:[])));
+    if(natInUse&&!C.natWarned){ C.natWarned=1; C.warn('Double tagging: the native VLAN '+NAT+' is a VLAN in use (it has PC ports or a gateway). The defence needs a native VLAN that no port uses, otherwise the attack still works. Pick an unused number (e.g. 999) in the switch\'s Native VLAN box. If the paper itself says '+NAT+', point this out to the examiner.',d.name); }
     K.role=isL3?'L3 distribution switch':(transit?'plain L2 switch on a shared segment':(rs.length?'access switch':'L2 switch'));
     A(K,'enable'); A(K,'configure terminal'); A(K,'hostname '+d.name);
     if(routes3) A(K,'ip routing');
     var stp=(C.red&&trunks.length>0)||anyD('bpdu');
     if(stp) A(K,'spanning-tree mode rapid-pvst');
     vl.forEach(function(v){ A(K,'vlan '+v); A(K,' name VLAN'+v); A(K,' exit'); });
-    if(comp.dtag){ A(K,'vlan '+NAT,!cfg.dtag?'Double tagging defence: the unused native VLAN '+NAT+' must exist on every switch of the trunk':null); A(K,' name NATIVE-UNUSED'); A(K,' exit'); }
+    if(comp.dtag&&!natInUse){ A(K,'vlan '+NAT,!cfg.dtag?'Double tagging defence: the unused native VLAN '+NAT+' must exist on every switch of the trunk':null); A(K,' name NATIVE-UNUSED'); A(K,' exit'); }
     if(cfg.unusedShut&&!(comp.dtag&&UNU===NAT)){ A(K,'vlan '+UNU,(comp.dtag&&!/^\d+$/.test(String(cfg.unusedVlan||'').trim()))?'Unused ports go into their own VLAN '+UNU+': the native VLAN '+NAT+' must not be given to any access port':null); A(K,' name UNUSED'); A(K,' exit'); }
     if(comp.dtag) A(K,'vlan dot1q tag native',!cfg.dtag?'Double tagging defence is ticked on another switch of this trunk group; it must match on both ends':null);
     var l3s=comp.sw.filter(function(x){return x.type==='l3sw';}).sort(nameSort), pvl=allowed.filter(function(v){return v!==NAT&&v!=='1';});
@@ -164,6 +180,7 @@ function generate(C){
       if(q.dtp) A(K,' switchport nonegotiate'); if(q.bpdu) A(K,' spanning-tree bpduguard enable');
       if(q.mac||q.ipsgm) A(K,' switchport port-security',(q.ipsgm&&!q.mac)?'IP + MAC spoofing: IP Source Guard can only check MAC addresses when port security is on':null);
       if(q.mac){ if(/^\d+$/.test(String(cfg.psMax||'').trim())) A(K,' switchport port-security maximum '+String(cfg.psMax).trim()); A(K,' switchport port-security violation '+(cfg.psViol||'shutdown')); if(cfg.psSticky) A(K,' switchport port-security mac-address sticky'); }
+      else if(q.ipsgm){ if(/^\d+$/.test(String(cfg.psMax||'').trim())&&String(cfg.psMax).trim()!=='1') A(K,' switchport port-security maximum '+String(cfg.psMax).trim()); if(cfg.psViol&&cfg.psViol!=='shutdown') A(K,' switchport port-security violation '+cfg.psViol,'IP + MAC spoofing: the paper wants the port kept up, so a violation only drops (and logs, with restrict)'); }
       if(q.starv) A(K,' ip dhcp snooping limit rate '+(cfg.starvRate||'10'));
       if(q.dai&&String(cfg.daiRate||'').trim()) A(K,' ip arp inspection limit rate '+cfg.daiRate);
       if(q.ipsgm) A(K,' ip verify source mac-check'); else if(q.ipsg) A(K,' ip verify source');
@@ -242,13 +259,15 @@ function generate(C){
     t3rest(K,t3);
     dhcpPools(K,d);
     if(isEdge&&!cfg.noNat&&pubNet){ var inPub=[]; st.devices.forEach(function(x){ Object.keys(C.mem).forEach(function(k){ var mm=C.mem[k]; if(mm.d!==x) return; var ip=C.ip[k]&&C.ip[k].ip, n=ip?ip2n(ip):null; if(n!==null&&n>=pubNet.netn&&n<=pubNet.bcn&&mm.seg.kind!=='wan') inPub.push(x.name+' '+ip); }); }); if(inPub.length) C.warn(d.name+': inside addresses are in the public block ('+inPub.slice(0,3).join(', ')+'). Those subnets are left out of NAT-INSIDE and the pool, and are routed as they are. Tick "No NAT" only if the paper says "without the use of NAT".',d.name); }
+    if(isEdge&&!cfg.noNat&&C.A.raw&&pubNet){ [['static NAT',C.A.stat],['pool start',C.A.pool1],['pool end',C.A.pool2]].forEach(function(x){ var n=ip2n(String(x[1]||'')); if(x[1]&&(n===null||n<=pubNet.netn||n>=pubNet.bcn)) C.warn(d.name+': the '+x[0]+' address '+x[1]+' is not a usable address of the public block '+pubNet.key+' ('+pubNet.first+' – '+pubNet.last+'). The ISP only routes that block to you, so it will not work. If the paper itself gives '+x[1]+', point this out to the examiner.',d.name); }); }
     if(isEdge&&cfg.patIf&&!cfg.noNat&&!C.pt) C.warn(d.name+': PAT on the ISP interface address is accepted, but on the SSNL racks the ISP only carries the public block to the Internet (seen on rack 1D, 30 Nov). Inside hosts then reach the ISP but not 8.8.8.8. Use it only if the paper asks for it; otherwise leave it unticked so the public pool is used.',d.name);
     if(isEdge&&cfg.noNat&&pubNet) pubWebs.forEach(function(w){ if(!inPubN(ip2n(w.ip))) C.warn(d.name+' has No NAT ticked, but the web server '+w.d.name+' ('+w.ip+') has a private address, so nobody outside can reach it. Give it an address from the public block '+pubNet.key+': type '+pubNet.last+'/'+pubNet.p+' in its address box (the firewall or router port in front of it then takes '+pubNet.first+').',d.name); });
     if(isEdge&&cfg.noNat) C.note(K.name,'no ip nat lines','"No NAT" is ticked: inside hosts use public addresses, routed by '+K.name+' (the ISP routes the public block to it)');
     if(isEdge&&!cfg.noNat){ var wm=mem.filter(function(m){return m.seg.kind==='wan';})[0];
       var ins=insideFor(d); if(ins.length){ A(K,'ip access-list standard NAT-INSIDE'); ins.filter(function(s){ return pubSegs.indexOf(s)<0; }).forEach(function(s){ A(K,' permit '+s.net.net+' '+s.net.wc); }); A(K,' exit');
         if(poolOk){ C.poolOut={p1:pool1,p2:pool2}; A(K,'ip nat pool PUBLIC '+pool1+' '+pool2+' netmask '+(pubNet?pubNet.mask:'255.255.255.248')); A(K,'ip nat inside source list NAT-INSIDE pool PUBLIC overload'); }
-        else if(wm) A(K,'ip nat inside source list NAT-INSIDE interface '+wm.port+' overload');
+        else if(wm){ A(K,'ip nat inside source list NAT-INSIDE interface '+wm.port+' overload'); C.patIfOut=K.name;
+          if(!cfg.patIf&&!C.pt) C.warn(d.name+': no public address block is known, so NAT falls back to PAT on '+shortPort(wm.port)+'. On the SSNL racks that reaches the ISP but not 8.8.8.8 (the ISP only carries the public block). Set the rack in step 3 (Appendix A) or type the public block, so the public pool is used.',d.name); }
         C.note(K.name,'NAT-INSIDE + PUBLIC pool (overload)','Inside hosts reach the Internet through '+K.name+'. Every inside subnet is in NAT-INSIDE; the pool is the Appendix A public block'); }
       pubWebs.filter(function(w){ return !inPubN(ip2n(w.ip)); }).forEach(function(w,i){ if(i===0&&A0.stat) A(K,'ip nat inside source static '+w.ip+' '+A0.stat,'Outside users reach the web server '+w.d.name+' at the public address '+A0.stat+' (the address outside the pool)'); else C.warn('Only one public static address is known. Add the static NAT for '+w.d.name+' by hand.',d.name); });
       K.ver.push('show ip nat translations'); }
@@ -305,7 +324,7 @@ function generate(C){
   var configs=order.map(function(d){ return isSwitch(d)?genSwitch(d):d.type==='fw'?genFw(d):genRouter(d); });
   if(C.red&&st.opts.redundancy==='auto') C.note('Topology','Redundancy: rapid-pvst + STP root'+(C.hsrpPossible?' + HSRP':''),'Auto-detected: '+(C.hsrpPossible?'two L3 switches serve the same VLANs':'the switches form a loop')+'. Untick Redundancy on the L3 switch if the question does not ask for it');
   if(C.pt) C.warn('Packet Tracer mode: lines ending in !PT are PT-only. Never type them on the real rack.');
-  Object.keys(S).forEach(function(k){ if(S[k]===SECRETS[k]){ var used=configs.some(function(c){return c.L.some(function(l){return l.s.indexOf(S[k])>=0;})||c.part2.some(function(l){return l.indexOf(S[k])>=0;});}); if(used) C.assumedSecrets=(C.assumedSecrets||[]).concat([k]); } });
+  Object.keys(S).forEach(function(k){ if(k!=='ntpKeyId'&&S[k]===SECRETS[k]){ var used=configs.some(function(c){return c.L.some(function(l){return l.s.indexOf(S[k])>=0;})||c.part2.some(function(l){return l.indexOf(S[k])>=0;});}); if(used) C.assumedSecrets=(C.assumedSecrets||[]).concat([k]); } });
   if(C.assumedSecrets) C.warn('Assumed values still in the configs ('+C.assumedSecrets.map(function(k){return {user:'username',pass:'password',enable:'enable secret',tacKey:'TACACS+ key',radKey:'RADIUS key',domain:'domain name',ntpKey:'NTP key'}[k];}).join(', ')+'). Change them in "Names and secrets" if the paper gives its own.');
   C.FX=FX; C.webs=webs;
   return {configs:configs,order:order};

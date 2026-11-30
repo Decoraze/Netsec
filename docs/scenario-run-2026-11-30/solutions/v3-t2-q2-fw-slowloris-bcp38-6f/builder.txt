@@ -1,0 +1,168 @@
+SCENARIO: v3-t2-q2-fw-slowloris-bcp38-6f
+TOOL: ict2217-topology-config-builder.html @ 8c62da0 (EtherChannel, final 30 Nov) (engine driven by node, not the page)
+
+STEPS (everything done in the builder, in order)
+  RACK 6F, ISP1
+  DEVICE router R2
+  DEVICE fw FW1
+  DEVICE l2sw SW3
+  DEVICE pc PC-A
+  DEVICE pc PC-C
+  DEVICE pc PC-B
+  DEVICE isp ISP1
+  CABLE R2 G0/0/0 - ISP1 NIC
+  CABLE R2 G0/0/1 - FW1 E1/1
+  CABLE FW1 E1/2 - SW3 G1/0/1
+  CABLE SW3 G1/0/2 - PC-A NIC
+  CABLE SW3 G1/0/3 - PC-C NIC
+  CABLE FW1 E1/6 - PC-B NIC
+  QUESTION pasted. Builder ticked: PC-B = web server (reachable from outside) | FW1 → Slowloris defence | R2 → IP spoofing out to the Internet (ANTI-SPOOF)
+    hint: Appendix A with no rack named: rack 6F is used. Change it in step 3 if needed.
+    hint: Internet access: NAT and routes are written automatically once an ISP is cabled to the edge device.
+  TABLE ok  | R2 | G0/0/0 | Refer to Appendix A | Refer to Appendix A | - | - |  ->  R2 G0/0/0: filled in automatically (Appendix A)
+  TABLE ok  | R2 | G0/0/1 | 192.168.60.1 | 255.255.255.248 | - | - |  ->  R2 G0/0/1 = 192.168.60.1/29
+  TABLE ok  | FW1 | E1/1 | Suitable IP | 255.255.255.248 | - | - |  ->  FW1 E1/1: filled in automatically (suitable IP)
+  TABLE ok  | FW1 | E1/2 | 192.168.61.129 | 255.255.255.128 | - | - |  ->  FW1 E1/2 = 192.168.61.129/25
+  TABLE ok  | FW1 | E1/6 | Suitable IP | 255.255.255.224 | - | - |  ->  FW1 E1/6: filled in automatically (suitable IP)
+  TABLE ok  | PC-A | NIC | 192.168.61.140 | 255.255.255.128 | 192.168.61.129 | 8.8.8.8 |  ->  PC-A = 192.168.61.140/25
+  TABLE ok  | PC-C | NIC | 192.168.61.150 | 255.255.255.128 | 192.168.61.129 | 8.8.8.8 |  ->  PC-C = 192.168.61.150/25
+  TABLE ok  | PC-B | NIC | 192.168.62.70 | 255.255.255.224 | 192.168.62.94 | 8.8.8.8 |  ->  PC-B = 192.168.62.70/27
+  BY HAND: grid FW1 E1/6 = 192.168.62.94/27
+  BY HAND: Appendix A typed by hand: web server at the FIRST usable public address (203.149.211.33), inside users share the 4th to 6th usable (203.149.211.36 - .38)
+  BY HAND: FW1: Slowloris "Max per client" = 10 (the paper: one client may hold at most 10 connections)
+  BY HAND: FW1: Custom ACL "INSIDE-IN" applied to zone inside, in (PC-C: web server only, no Internet)
+
+WARNINGS (the builder's Checks tab)
+  none
+
+===== SW3 (plain L2 switch on a shared segment)
+enable
+configure terminal
+hostname SW3
+interface GigabitEthernet1/0/1
+ switchport mode access
+ switchport access vlan 1
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/2 - 3
+ switchport mode access
+ switchport access vlan 1
+ spanning-tree portfast
+ no shutdown
+ exit
+end
+-- checks: show interfaces status
+
+===== FW1 (firewall)
+enable
+configure terminal
+hostname FW1
+interface Vlan1
+ no nameif
+ no security-level
+ no ip address
+ exit
+clear configure nat
+interface Ethernet1/1
+ no switchport
+ nameif outside
+ security-level 0
+ ip address 192.168.60.2 255.255.255.248
+ no shutdown
+ exit
+interface Ethernet1/6
+ no switchport
+ nameif dmz
+ security-level 50
+ ip address 192.168.62.94 255.255.255.224
+ no shutdown
+ exit
+interface Ethernet1/2
+ no switchport
+ nameif inside
+ security-level 100
+ ip address 192.168.61.129 255.255.255.128
+ no shutdown
+ exit
+route outside 0.0.0.0 0.0.0.0 192.168.60.1
+access-list OUTSIDE-IN extended permit tcp any host 192.168.62.70 eq www
+access-group OUTSIDE-IN in interface outside
+access-list WEB-TRAFFIC extended permit tcp any host 192.168.62.70 eq www
+class-map WEB-CLASS
+ match access-list WEB-TRAFFIC
+ exit
+policy-map WEB-POLICY
+ class WEB-CLASS
+  set connection conn-max 100 per-client-max 10
+  exit
+ exit
+service-policy WEB-POLICY interface outside
+policy-map global_policy
+ class inspection_default
+  inspect icmp
+  exit
+ exit
+access-list INSIDE-IN extended permit tcp host 192.168.61.150 host 192.168.62.70 eq www
+access-list INSIDE-IN extended deny ip host 192.168.61.150 any
+access-list INSIDE-IN extended permit ip any any
+access-group INSIDE-IN in interface inside
+end
+-- checks: show interface ip brief | show nameif | show route | show access-list | show conn | show service-policy interface outside
+
+===== R2 (edge router (ISP link, NAT))
+enable
+configure terminal
+hostname R2
+ip access-list extended ANTI-SPOOF
+ 10 permit ip 192.168.61.128 0.0.0.127 any
+ 20 permit ip 192.168.62.64 0.0.0.31 any
+ 30 permit ip 192.168.60.0 0.0.0.7 any
+ 100 deny ip any any log
+ exit
+interface GigabitEthernet0/0/0
+ ip address 172.17.9.145 255.255.255.252
+ ip nat outside
+ no shutdown
+ exit
+interface GigabitEthernet0/0/1
+ ip address 192.168.60.1 255.255.255.248
+ ip nat inside
+ ip access-group ANTI-SPOOF in
+ no shutdown
+ exit
+ip access-list standard NAT-INSIDE
+ permit 192.168.61.128 0.0.0.127
+ permit 192.168.62.64 0.0.0.31
+ permit 192.168.60.0 0.0.0.7
+ exit
+ip nat pool PUBLIC 203.149.211.36 203.149.211.38 netmask 255.255.255.248
+ip nat inside source list NAT-INSIDE pool PUBLIC overload
+ip nat inside source static 192.168.62.70 203.149.211.33
+ip route 0.0.0.0 0.0.0.0 172.17.9.146
+ip route 192.168.61.128 255.255.255.128 192.168.60.2
+ip route 192.168.62.64 255.255.255.224 192.168.60.2
+end
+-- checks: show ip interface brief | show access-lists | show ip nat translations | show ip route
+
+===== TEST STEPS
+# 1. Cables (before anything else)
+  R2 :: show ip interface brief  => G0/0/0, G0/0/1: up / up
+  FW1 :: show interface ip brief  => E1/1, E1/2, E1/6: up / up
+  SW3 :: show interfaces status | include connected  => G1/0/1, G1/0/2, G1/0/3 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors.
+# 2. Every link, device to device
+  FW1 :: ping 192.168.60.1  => !!!!!  R2 G0/0/1
+  FW1 :: ping 192.168.61.140  => !!!!!  PC-A (works once that PC is set up)
+  FW1 :: ping 192.168.61.150  => !!!!!  PC-C (works once that PC is set up)
+  FW1 :: ping 192.168.62.70  => !!!!!  PC-B (works once that PC is set up)
+# 3. Internet through NAT
+  R2 :: ping 172.17.9.146  => !!!!!  If it fails: the ISP cable goes in the first left-most ID port on the rack panel (ISP1, Lab 1.6 Appendix A).
+  R2 :: ping 8.8.8.8 source GigabitEthernet0/0/1  => !!!!!  A plain "ping 8.8.8.8" typed on R2 fails and that is normal: it leaves with the ISP-link address, which NAT does not translate.
+  FW1 :: ping 8.8.8.8  => !!!!!
+  R2 :: show ip nat translations  => inside addresses shown as 203.149.211.36 to 203.149.211.38; the web server always as 203.149.211.33
+# 4. PCs (Wi-Fi OFF on every PC that is cabled to the rack)
+  PC-A :: ping 192.168.61.129 · ping 8.8.8.8  => Replies.
+  PC-B :: ping 192.168.62.94 · ping 8.8.8.8  => Replies.
+  PC-C :: ping 192.168.61.129 · ping 8.8.8.8  => Replies.
+  A PC outside the rack (campus Wi-Fi) :: browse to http://203.149.211.33  => the web page of PC-B
+  proof FW1 :: show service-policy interface outside  => WEB-POLICY: conn-max and per-client-max, with counters
+  proof R2 :: show access-lists ANTI-SPOOF  => permits for the real inside subnets; the deny line counts spoofed packets

@@ -72,7 +72,7 @@ function appx(rack){ rack=rack||{};
   return {raw:false, n:n, f:f, isp2:i2, ok:(f>=0&&b+3<=255&&c>0), edge:lk+(b+1), edgeP:30, edgeMask:'255.255.255.252', isp:lk+(b+2), pub:mk(pre+m,29), pool1:pre+(m+1), pool2:pre+(m+5), stat:pre+(m+6), label:'rack '+row+String(rack.col||'D').toUpperCase()+(i2?', ISP2':'')}; }
 
 /* ---------------- state ---------------- */
-var SECRETS={user:'admin',pass:'Cisco123',enable:'Cisco123',tacKey:'tackey',radKey:'radkey',domain:'netsec.lab',ntpKey:'NTPKEY'};
+var SECRETS={user:'admin',pass:'Cisco123',enable:'Cisco123',tacKey:'tackey',radKey:'radkey',domain:'netsec.lab',ntpKey:'NTPKEY',ntpKeyId:'1'};
 function t3def(){ return {
   aaa:{on:false,srv:'tac',scope:'con',fallback:true,authzExec:false,authzCmd:false,acctExec:false,acctTac:false,acctCmd:false,enableSrv:false,tacIp:'',radIp:''},
   ssh:{on:false,acl:false,aclNet:'',timeout:'',retries:'',sshTimeout:''},
@@ -184,6 +184,11 @@ function analyse(st){
     var ea={d:a,port:c.a.port,role:ra.role,vlan:ra.vlan,rg:ra.rg||null,implicit:!!ra.implicit,c:c,roas:ra.roas||null}, eb={d:b,port:c.b.port,role:rb.role,vlan:rb.vlan,rg:rb.rg||null,implicit:!!rb.implicit,c:c,roas:rb.roas||null};
     ea.o=eb; eb.o=ea; C.ends[a.id].push(ea); C.ends[b.id].push(eb); CE.push([ea,eb]); });
   C.CE=CE;
+  /* a PC port range that swallows a cabled uplink or a port with a typed address: say so (the range wins and the link breaks silently otherwise) */
+  CE.forEach(function(p){ p.forEach(function(e){ if(!e.rg||!isSwitch(e.d)) return; var od=e.o.d, ta=st.addr[e.d.id+'|'+e.port], typed=ta&&String(ta.ip||'').trim();
+    var link=od.type==='router'||od.type==='fw'||od.type==='l3sw'||(isSwitch(od)&&e.o.role==='trunk');
+    if(!link&&!typed) return;
+    warn(e.d.name+' '+shortPort(e.port)+' is inside the PC port range '+e.rg.r.ports+' (VLAN '+e.rg.vlan+'), but it is cabled to '+od.name+(typed?' and has the address '+ta.ip+' typed':'')+'. The range makes it a PC port in VLAN '+e.rg.vlan+', so the '+(od.type==='router'||od.type==='fw'||typed?'routed link':'trunk')+' to '+od.name+' is lost. Shorten the range to leave this port out, or check the range is on the right switch.',e.d.name); }); });
   /* --- EtherChannel (ICT1013 Lab 6a): two or more trunk cables between the same two switches become one bundle ---
      Each switch has its own mode (LACP active / passive, PAgP desirable / auto, on, or none = plain parallel trunks). */
   C.bundles=[]; (function(){ var by={}; CE.forEach(function(p){ var a=p[0], b=p[1]; if(a.role!=='trunk'||b.role!=='trunk'||a.roas||b.roas||!isSwitch(a.d)||!isSwitch(b.d)) return; var k=[a.d.id,b.d.id].sort().join('~'); (by[k]=by[k]||[]).push(p); });

@@ -1,0 +1,227 @@
+SCENARIO: v3-t2-q1-acl-four-lists-ospf
+TOOL: ict2217-topology-config-builder.html @ fix2 working copy (engine driven by node, not the page)
+
+STEPS (everything done in the builder, in order)
+  DEVICE router R1
+  DEVICE l3sw DSW1
+  DEVICE l3sw DSW2
+  DEVICE l2sw SW1
+  DEVICE pc PC-A
+  DEVICE pc PC-B
+  DEVICE server Server
+  CABLE R1 G0/0/1 - DSW1 G1/0/1
+  CABLE R1 G0/0/0 - DSW2 G1/0/24
+  CABLE DSW1 G1/0/24 - SW1 G1/0/24
+  CABLE SW1 G1/0/1 - PC-A NIC
+  CABLE SW1 G1/0/11 - PC-B NIC
+  CABLE DSW2 G1/0/10 - Server NIC
+  RANGE SW1 G1/0/1-10 = VLAN 10
+  RANGE SW1 G1/0/11-20 = VLAN 20
+  RANGE DSW2 G1/0/10-12 = VLAN 30
+  QUESTION pasted. Builder ticked: DSW2: ports G1/0/10 - 12 = VLAN 30 (already set) | SW1: ports G1/0/1 - 10 = VLAN 10 (already set) | SW1: ports G1/0/11 - 20 = VLAN 20 (already set) | VLAN 20: DHCP keeps out first 30 | VLAN 30: DHCP keeps out first 30 | VLAN 10: DHCP keeps out first 30
+  TABLE ok  | R1 | G0/0/1 | 10.1.1.1 | 255.255.255.252 | - | - |  ->  R1 G0/0/1 = 10.1.1.1/30
+  TABLE ok  | R1 | G0/0/0 | 10.2.2.1 | 255.255.255.252 | - | - |  ->  R1 G0/0/0 = 10.2.2.1/30
+  TABLE ok  | DSW1 | G1/0/1 | Suitable IP | 255.255.255.252 | - | - |  ->  DSW1 G1/0/1: filled in automatically (suitable IP)
+  TABLE ok  | DSW1 | VLAN 10 | 192.168.10.1 | 255.255.255.0 | - | - |  ->  DSW1 VLAN 10 interface = 192.168.10.1/24 (the gateway of VLAN 10)
+  TABLE ok  | DSW1 | VLAN 20 | 192.168.20.1 | 255.255.255.0 | - | - |  ->  DSW1 VLAN 20 interface = 192.168.20.1/24 (the gateway of VLAN 20)
+  TABLE ok  | DSW2 | G1/0/24 | 10.2.2.2 | 255.255.255.252 | - | - |  ->  DSW2 G1/0/24 = 10.2.2.2/30
+  TABLE ok  | DSW2 | VLAN 30 | 192.168.30.1 | 255.255.255.0 | - | - |  ->  DSW2 VLAN 30 interface = 192.168.30.1/24 (the gateway of VLAN 30)
+  TABLE ok  | PC-A | NIC | DHCP | DHCP | DHCP | - |  ->  PC-A: DHCP client (VLAN 10 on DHCP)
+  TABLE ok  | PC-B | NIC | 192.168.20.20 | 255.255.255.0 | 192.168.20.1 | - |  ->  PC-B = 192.168.20.20/24. VLAN 20 set to static: no DHCP pool or relay for it. If other PCs in VLAN 20 use DHCP, set it back to DHCP in the grid
+  TABLE ok  | Server | NIC | 192.168.30.10 | 255.255.255.0 | 192.168.30.1 | - |  ->  Server = 192.168.30.10/24
+  BY HAND: VLAN 10 {"gw":"192.168.10.1","prefix":"24"}
+  BY HAND: VLAN 20 {"gw":"192.168.20.1","prefix":"24"}
+  BY HAND: VLAN 30 {"gw":"192.168.30.1","prefix":"24"}
+  BY HAND: VLAN 20 {"mode":"dhcp"}
+  BY HAND: VLAN 30 {"mode":"static"}
+  BY HAND: R1: tick "DHCP server for the PC VLANs" (the paper: PCs obtain their address from R1 by DHCP)
+  BY HAND: Tick "Routing by OSPF area 0" (the paper: R1, DSW1 and DSW2 learn all networks by OSPF, process 1, area 0)
+  BY HAND: DSW2: Custom ACL "1", standard, applied to G1/0/24 in (filter A; R1 10.2.2.1 permitted so OSPF keeps working)
+  BY HAND: DSW1: Custom ACL "STAFF-IN", standard, applied to Vlan10 out (filter B, nearest the destination)
+  BY HAND: DSW1: Custom ACL "100", extended, applied to Vlan20 in (filter C; DHCP discover from 0.0.0.0 permitted so DHCP keeps working)
+  BY HAND: DSW2: Custom ACL "SERVER-OUT", extended, applied to Vlan30 in (filter D)
+
+WARNINGS (the builder's Checks tab)
+  none
+
+===== SW1 (access switch)
+enable
+configure terminal
+hostname SW1
+vlan 10
+ name VLAN10
+ exit
+vlan 20
+ name VLAN20
+ exit
+interface GigabitEthernet1/0/24
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/1 - 10
+ switchport mode access
+ switchport access vlan 10
+ spanning-tree portfast
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/11 - 20
+ switchport mode access
+ switchport access vlan 20
+ spanning-tree portfast
+ no shutdown
+ exit
+end
+-- checks: show vlan brief | show interfaces trunk
+
+===== DSW1 (L3 distribution switch)
+enable
+configure terminal
+hostname DSW1
+ip routing
+vlan 10
+ name VLAN10
+ exit
+vlan 20
+ name VLAN20
+ exit
+interface GigabitEthernet1/0/1
+ no switchport
+ ip address 10.1.1.2 255.255.255.252
+ no shutdown
+ exit
+interface GigabitEthernet1/0/24
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20
+ no shutdown
+ exit
+interface Vlan10
+ ip address 192.168.10.1 255.255.255.0
+ ip helper-address 10.1.1.1
+ no shutdown
+ exit
+interface Vlan20
+ ip address 192.168.20.1 255.255.255.0
+ ip helper-address 10.1.1.1
+ no shutdown
+ exit
+router ospf 1
+ network 192.168.10.0 0.0.0.255 area 0
+ network 192.168.20.0 0.0.0.255 area 0
+ network 10.1.1.0 0.0.0.3 area 0
+ passive-interface Vlan10
+ passive-interface Vlan20
+ exit
+ip access-list standard STAFF-IN
+ permit 192.168.30.0 0.0.0.255
+ permit host 192.168.20.20
+ exit
+interface Vlan10
+ ip access-group STAFF-IN out
+ exit
+ip access-list extended 100
+ remark Guests stay out of STAFF
+ permit ip host 192.168.20.20 192.168.10.0 0.0.0.255
+ deny ip 192.168.20.0 0.0.0.255 192.168.10.0 0.0.0.255 log
+ permit ip 192.168.20.0 0.0.0.255 any
+ permit udp any any eq bootps
+ exit
+interface Vlan20
+ ip access-group 100 in
+ exit
+end
+-- checks: show vlan brief | show ip interface brief | show interfaces trunk | show ip ospf neighbor | show ip route ospf | show access-lists
+
+===== DSW2 (L3 distribution switch)
+enable
+configure terminal
+hostname DSW2
+ip routing
+vlan 30
+ name VLAN30
+ exit
+interface GigabitEthernet1/0/24
+ no switchport
+ ip address 10.2.2.2 255.255.255.252
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/10 - 12
+ switchport mode access
+ switchport access vlan 30
+ spanning-tree portfast
+ no shutdown
+ exit
+interface Vlan30
+ ip address 192.168.30.1 255.255.255.0
+ no shutdown
+ exit
+router ospf 1
+ network 192.168.30.0 0.0.0.255 area 0
+ network 10.2.2.0 0.0.0.3 area 0
+ passive-interface Vlan30
+ exit
+ip access-list standard 1
+ remark Allow user VLANs
+ permit 192.168.10.0 0.0.0.255
+ permit 192.168.20.0 0.0.0.255
+ permit host 10.2.2.1
+ exit
+interface GigabitEthernet1/0/24
+ ip access-group 1 in
+ exit
+ip access-list extended SERVER-OUT
+ permit tcp 192.168.30.0 0.0.0.255 eq 80 any established
+ permit icmp 192.168.30.0 0.0.0.255 any echo-reply
+ exit
+interface Vlan30
+ ip access-group SERVER-OUT in
+ exit
+end
+-- checks: show vlan brief | show ip interface brief | show ip ospf neighbor | show ip route ospf | show access-lists
+
+===== R1 (internal router, DHCP server)
+enable
+configure terminal
+hostname R1
+interface GigabitEthernet0/0/0
+ ip address 10.2.2.1 255.255.255.252
+ no shutdown
+ exit
+interface GigabitEthernet0/0/1
+ ip address 10.1.1.1 255.255.255.252
+ no shutdown
+ exit
+ip dhcp excluded-address 192.168.10.1 192.168.10.30
+ip dhcp pool VLAN10-POOL
+ network 192.168.10.0 255.255.255.0
+ default-router 192.168.10.1
+ exit
+ip dhcp excluded-address 192.168.20.1 192.168.20.30
+ip dhcp pool VLAN20-POOL
+ network 192.168.20.0 255.255.255.0
+ default-router 192.168.20.1
+ exit
+router ospf 1
+ network 10.1.1.0 0.0.0.3 area 0
+ network 10.2.2.0 0.0.0.3 area 0
+ exit
+end
+-- checks: show ip interface brief | show ip dhcp binding | show ip dhcp pool | show ip ospf neighbor | show ip route ospf
+
+===== TEST STEPS
+# 1. Cables (before anything else)
+  R1 :: show ip interface brief  => G0/0/0, G0/0/1: up / up
+  DSW1 :: show interfaces status | include connected  => G1/0/1, G1/0/24 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors.
+  DSW2 :: show interfaces status | include connected  => G1/0/10, G1/0/24 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors. Check the Vlan column: G1/0/10 = VLAN 30 (Server). A PC port still showing VLAN 1 means the paste lost lines: paste that switch's block again.
+  SW1 :: show interfaces status | include connected  => G1/0/1, G1/0/11, G1/0/24 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors. Check the Vlan column: G1/0/1 = VLAN 10 (PC-A), G1/0/11 = VLAN 20 (PC-B). A PC port still showing VLAN 1 means the paste lost lines: paste that switch's block again.
+# 2. Every link, device to device
+  R1 :: ping 10.1.1.2  => !!!!!  DSW1 G1/0/1
+  R1 :: ping 10.2.2.2  => !!!!!  DSW2 G1/0/24
+# 4. PCs (Wi-Fi OFF on every PC that is cabled to the rack)
+  PC on SW1 G1/0/1 (VLAN 10) :: ipconfig /release · ipconfig /renew · ping 192.168.10.1  => an address in 192.168.10.0/24, gateway 192.168.10.1. Replies.
+  PC on SW1 G1/0/11 (VLAN 20) :: ipconfig /release · ipconfig /renew · ping 192.168.20.1  => an address in 192.168.20.0/24, gateway 192.168.20.1. Replies.
+  PC on DSW2 G1/0/10 (VLAN 30) :: ping 192.168.30.1  => Replies.
+  PC-B :: ping 192.168.20.1  => Replies.
+  Server :: ping 192.168.30.1  => Replies.
+  PC on SW1 G1/0/1 (VLAN 10) :: ping 192.168.20.20  => Replies from PC-B in VLAN 20: routing between the VLANs works. If only this fails, turn off the Windows firewall on PC-B.
+  PC on SW1 G1/0/1 (VLAN 10) :: ping 192.168.30.10  => Replies from Server in VLAN 30: routing between the VLANs works. If only this fails, turn off the Windows firewall on Server.

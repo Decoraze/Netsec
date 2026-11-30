@@ -1,0 +1,178 @@
+SCENARIO: v3-t3-netflow-ospf
+TOOL: ict2217-topology-config-builder.html @ fix2 working copy (engine driven by node, not the page)
+
+STEPS (everything done in the builder, in order)
+  DEVICE router R1
+  DEVICE l3sw DSW1
+  DEVICE l3sw DSW2
+  DEVICE pc PC-A
+  DEVICE pc PC-B
+  DEVICE pc PC-C
+  CABLE R1 G0/0/0 - DSW1 G1/0/1
+  CABLE R1 G0/0/1 - DSW2 G1/0/1
+  CABLE DSW1 G1/0/2 - PC-A NIC
+  CABLE DSW2 G1/0/2 - PC-B NIC
+  CABLE DSW2 G1/0/3 - PC-C NIC
+  RANGE DSW1 G1/0/2-12 = VLAN 10
+  RANGE DSW2 G1/0/2-12 = VLAN 20
+  QUESTION pasted. Builder ticked: DSW1: ports G1/0/2 - 12 = VLAN 10 (already set) | DSW2: ports G1/0/2 - 12 = VLAN 20 (already set) | R1 = DHCP server
+    hint: Syslog / NTP / NetFlow / views / privilege / VRF mentioned: tick them under Topic 3 on the device.
+  TABLE ok  | R1 | G0/0/0 | 10.8.1.1 | 255.255.255.252 | - | - |  ->  R1 G0/0/0 = 10.8.1.1/30
+  TABLE ok  | R1 | G0/0/1 | 10.8.2.1 | 255.255.255.252 | - | - |  ->  R1 G0/0/1 = 10.8.2.1/30
+  TABLE ok  | DSW1 | G1/0/1 | Suitable IP | 255.255.255.252 | - | - |  ->  DSW1 G1/0/1: filled in automatically (suitable IP)
+  TABLE ok  | DSW2 | G1/0/1 | Suitable IP | 255.255.255.252 | - | - |  ->  DSW2 G1/0/1: filled in automatically (suitable IP)
+  TABLE ok  | DSW1 | VLAN 10 | 192.168.10.1 | 255.255.255.0 | - | - |  ->  DSW1 VLAN 10 interface = 192.168.10.1/24 (the gateway of VLAN 10)
+  TABLE ok  | DSW2 | VLAN 20 | 192.168.20.1 | 255.255.255.0 | - | - |  ->  DSW2 VLAN 20 interface = 192.168.20.1/24 (the gateway of VLAN 20)
+  TABLE ok  | PC-A | NIC | DHCP | 255.255.255.0 | 192.168.10.1 | 8.8.8.8 |  ->  PC-A: DHCP client (VLAN 10 on DHCP)
+  TABLE ok  | PC-B | NIC | DHCP | 255.255.255.0 | 192.168.20.1 | 8.8.8.8 |  ->  PC-B: DHCP client (VLAN 20 on DHCP)
+  TABLE ok  | PC-C | NIC | 192.168.20.50 | 255.255.255.0 | 192.168.20.1 | 8.8.8.8 |  ->  PC-C = 192.168.20.50/24
+  BY HAND: DSW1: remove the range "G1/0/2-12 = VLAN 20" the question paste added (DSW1 G1/0/2-12 is VLAN 10; VLAN 20 is on DSW2)
+  BY HAND: VLAN 10 {"gw":"192.168.10.1","prefix":"24"}
+  BY HAND: VLAN 20 {"gw":"192.168.20.1","prefix":"24"}
+  BY HAND: Tick "Routing by OSPF area 0" (part 1: OSPF process 1, area 0 on R1, DSW1 and DSW2)
+  BY HAND: PC-C: tick the role "NetFlow collector" (part 1: the collector on PC-C, 192.168.20.50)
+  BY HAND: R1 Topic 3 NetFlow: on, monitored interface G0/0/0, collector UDP port 2055, export-protocol netflow-v9, "Also match ToS", "Also match input interface" (requirement 1), "Both directions" (requirement 2: traffic leaving G0/0/0)
+  BY HAND: DSW2 Custom ACL: extended PCC-GUARD on G1/0/1 in: "permit udp 10.8.1.1 192.168.20.50 2055", "deny ip any 192.168.20.50", "permit ip any any" (requirement 4; part 3: exports carry 10.8.1.1, rule on DSW2 G1/0/1 for packets from R1)
+
+WARNINGS (the builder's Checks tab)
+  none
+
+===== DSW1 (L3 distribution switch)
+enable
+configure terminal
+hostname DSW1
+ip routing
+vlan 10
+ name VLAN10
+ exit
+interface GigabitEthernet1/0/1
+ no switchport
+ ip address 10.8.1.2 255.255.255.252
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/2 - 12
+ switchport mode access
+ switchport access vlan 10
+ spanning-tree portfast
+ no shutdown
+ exit
+interface Vlan10
+ ip address 192.168.10.1 255.255.255.0
+ ip helper-address 10.8.1.1
+ no shutdown
+ exit
+router ospf 1
+ network 192.168.10.0 0.0.0.255 area 0
+ network 10.8.1.0 0.0.0.3 area 0
+ passive-interface Vlan10
+ exit
+end
+-- checks: show vlan brief | show ip interface brief | show ip ospf neighbor | show ip route ospf
+
+===== DSW2 (L3 distribution switch)
+enable
+configure terminal
+hostname DSW2
+ip routing
+vlan 20
+ name VLAN20
+ exit
+interface GigabitEthernet1/0/1
+ no switchport
+ ip address 10.8.2.2 255.255.255.252
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/2 - 12
+ switchport mode access
+ switchport access vlan 20
+ spanning-tree portfast
+ no shutdown
+ exit
+interface Vlan20
+ ip address 192.168.20.1 255.255.255.0
+ ip helper-address 10.8.2.1
+ no shutdown
+ exit
+router ospf 1
+ network 192.168.20.0 0.0.0.255 area 0
+ network 10.8.2.0 0.0.0.3 area 0
+ passive-interface Vlan20
+ exit
+ip access-list extended PCC-GUARD
+ permit udp host 10.8.1.1 host 192.168.20.50 eq 2055
+ deny ip any host 192.168.20.50
+ permit ip any any
+ exit
+interface GigabitEthernet1/0/1
+ ip access-group PCC-GUARD in
+ exit
+end
+-- checks: show vlan brief | show ip interface brief | show ip ospf neighbor | show ip route ospf | show access-lists
+
+===== R1 (internal router, DHCP server)
+enable
+configure terminal
+hostname R1
+flow record NF-RECORD
+ match ipv4 source address
+ match ipv4 destination address
+ match transport source-port
+ match transport destination-port
+ match ipv4 protocol
+ match ipv4 tos
+ match interface input
+ collect counter bytes
+ collect counter packets
+ exit
+flow exporter NF-EXPORTER
+ destination 192.168.20.50
+ export-protocol netflow-v9
+ transport udp 2055
+ exit
+flow monitor NF-MONITOR
+ record NF-RECORD
+ exporter NF-EXPORTER
+ exit
+interface GigabitEthernet0/0/0
+ ip address 10.8.1.1 255.255.255.252
+ ip flow monitor NF-MONITOR input
+ ip flow monitor NF-MONITOR output
+ no shutdown
+ exit
+interface GigabitEthernet0/0/1
+ ip address 10.8.2.1 255.255.255.252
+ no shutdown
+ exit
+ip dhcp excluded-address 192.168.10.1
+ip dhcp pool VLAN10-POOL
+ network 192.168.10.0 255.255.255.0
+ default-router 192.168.10.1
+ dns-server 8.8.8.8
+ exit
+ip dhcp excluded-address 192.168.20.1
+ip dhcp excluded-address 192.168.20.50
+ip dhcp pool VLAN20-POOL
+ network 192.168.20.0 255.255.255.0
+ default-router 192.168.20.1
+ dns-server 8.8.8.8
+ exit
+router ospf 1
+ network 10.8.1.0 0.0.0.3 area 0
+ network 10.8.2.0 0.0.0.3 area 0
+ exit
+end
+-- checks: show ip interface brief | show ip dhcp binding | show ip dhcp pool | show ip ospf neighbor | show ip route ospf | show flow monitor NF-MONITOR cache | show flow exporter NF-EXPORTER
+
+===== TEST STEPS
+# 1. Cables (before anything else)
+  R1 :: show ip interface brief  => G0/0/0, G0/0/1: up / up
+  DSW1 :: show interfaces status | include connected  => G1/0/1, G1/0/2 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors. Check the Vlan column: G1/0/2 = VLAN 10 (PC-A). A PC port still showing VLAN 1 means the paste lost lines: paste that switch's block again.
+  DSW2 :: show interfaces status | include connected  => G1/0/1, G1/0/2, G1/0/3 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors. Check the Vlan column: G1/0/2 = VLAN 20 (PC-B), G1/0/3 = VLAN 20 (PC-C). A PC port still showing VLAN 1 means the paste lost lines: paste that switch's block again.
+# 2. Every link, device to device
+  R1 :: ping 10.8.1.2  => !!!!!  DSW1 G1/0/1
+  R1 :: ping 10.8.2.2  => !!!!!  DSW2 G1/0/1
+# 4. PCs (Wi-Fi OFF on every PC that is cabled to the rack)
+  PC on DSW1 G1/0/2 (VLAN 10) :: ipconfig /release · ipconfig /renew · ping 192.168.10.1  => an address in 192.168.10.0/24, gateway 192.168.10.1. Replies.
+  PC on DSW2 G1/0/2 (VLAN 20) :: ipconfig /release · ipconfig /renew · ping 192.168.20.1  => an address in 192.168.20.0/24, gateway 192.168.20.1. Replies.
+  PC-C :: ping 192.168.20.1  => Replies.
+  PC on DSW1 G1/0/2 (VLAN 10) :: ping 192.168.20.50  => Replies from PC-C in VLAN 20: routing between the VLANs works. If only this fails, turn off the Windows firewall on PC-C.

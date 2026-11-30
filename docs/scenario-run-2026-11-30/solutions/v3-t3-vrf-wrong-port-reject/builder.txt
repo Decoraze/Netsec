@@ -1,0 +1,160 @@
+SCENARIO: v3-t3-vrf-wrong-port-reject
+TOOL: ict2217-topology-config-builder.html @ 8c62da0 (EtherChannel, final 30 Nov) (engine driven by node, not the page)
+
+STEPS (everything done in the builder, in order)
+  DEVICE router R1
+  DEVICE l3sw DSW1
+  DEVICE l2sw SW1
+  DEVICE pc PC-A
+  DEVICE pc PC-B
+  DEVICE pc PC-M
+  CABLE R1 G0/0/1 - DSW1 G1/0/24
+  CABLE DSW1 G1/0/1 - SW1 G1/0/1
+  CABLE SW1 G1/0/3 - PC-A NIC
+  CABLE SW1 G1/0/13 - PC-B NIC
+  CABLE R1 G0/0/0 - PC-M NIC
+  RANGE SW1 G1/0/3-12 = VLAN 30
+  RANGE SW1 G1/0/13-22 = VLAN 40
+  QUESTION pasted. Builder ticked: DSW1: ports G1/0/3-12 = VLAN 30 | DSW1: ports G1/0/13-22 = VLAN 40 | R1 = DHCP server | R1 → SSH
+    hint: Syslog / NTP / NetFlow / views / privilege / VRF mentioned: tick them under Topic 3 on the device.
+  TABLE ok  | R1 | G0/0/1 | 172.20.0.1 | 255.255.255.252 | - | - |  ->  R1 G0/0/1 = 172.20.0.1/30
+  TABLE ok  | R1 | G0/0/0 | 172.20.99.1 | 255.255.255.0 | - | - |  ->  R1 G0/0/0 = 172.20.99.1/24
+  TABLE ok  | DSW1 | G1/0/24 | Suitable IP | 255.255.255.252 | - | - |  ->  DSW1 G1/0/24: filled in automatically (suitable IP)
+  TABLE BAD | DSW1 | VLAN 30 | 172.20.30.254 | 255.255.255.0 | - | - |  ->  no interface name found in this line
+  TABLE BAD | DSW1 | VLAN 40 | 172.20.40.254 | 255.255.255.0 | - | - |  ->  no interface name found in this line
+  TABLE ok  | PC-A | NIC | DHCP | 255.255.255.0 | 172.20.30.254 | 8.8.8.8 |  ->  PC-A: DHCP client (VLAN 30 on DHCP)
+  TABLE ok  | PC-B | NIC | DHCP | 255.255.255.0 | 172.20.40.254 | 8.8.8.8 |  ->  PC-B: DHCP client (VLAN 40 on DHCP)
+  TABLE ok  | PC-M | NIC | 172.20.99.10 | 255.255.255.0 | 172.20.99.1 | - |  ->  PC-M = 172.20.99.10/24
+  BY HAND: DSW1: remove the two ranges the question paste added there (G1/0/3-12 and G1/0/13-22 are SW1 ports, part 1 "on access switch SW1")
+  BY HAND: VLAN 30 {"gw":"172.20.30.254","prefix":"24"}
+  BY HAND: VLAN 40 {"gw":"172.20.40.254","prefix":"24"}
+  BY HAND: Names and secrets: local user oobadmin / Oob-Adm1n-1C, domain ops.lab (requirement 2)
+  BY HAND: R1 Topic 3: tick "Management port in VRF MGMT", Management port G0/0/1 (requirement 1, as printed), IP/prefix 172.20.0.1/30 (Table Q1 row R1 G0/0/1)
+  BY HAND: R1 Topic 3 SSH: tick "Only this network may connect (MGMT-ONLY)", Management network 172.20.99.0/24 (requirement 3)
+
+WARNINGS (the builder's Checks tab)
+  none
+
+===== SW1 (access switch)
+enable
+configure terminal
+hostname SW1
+vlan 30
+ name VLAN30
+ exit
+vlan 40
+ name VLAN40
+ exit
+interface GigabitEthernet1/0/1
+ switchport mode trunk
+ switchport trunk allowed vlan 30,40
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/3 - 12
+ switchport mode access
+ switchport access vlan 30
+ spanning-tree portfast
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/13 - 22
+ switchport mode access
+ switchport access vlan 40
+ spanning-tree portfast
+ no shutdown
+ exit
+end
+-- checks: show vlan brief | show interfaces trunk
+
+===== DSW1 (L3 distribution switch)
+enable
+configure terminal
+hostname DSW1
+ip routing
+vlan 30
+ name VLAN30
+ exit
+vlan 40
+ name VLAN40
+ exit
+interface GigabitEthernet1/0/24
+ no switchport
+ ip address 172.20.0.2 255.255.255.252
+ no shutdown
+ exit
+interface GigabitEthernet1/0/1
+ switchport mode trunk
+ switchport trunk allowed vlan 30,40
+ no shutdown
+ exit
+interface Vlan30
+ ip address 172.20.30.254 255.255.255.0
+ ip helper-address 172.20.0.1
+ no shutdown
+ exit
+interface Vlan40
+ ip address 172.20.40.254 255.255.255.0
+ ip helper-address 172.20.0.1
+ no shutdown
+ exit
+ip route 172.20.99.0 255.255.255.0 172.20.0.1
+end
+-- checks: show vlan brief | show ip interface brief | show interfaces trunk | show ip route
+
+===== R1 (internal router, DHCP server)
+enable
+configure terminal
+hostname R1
+vrf definition MGMT
+ address-family ipv4
+ exit-address-family
+ exit
+ip access-list standard MGMT-ONLY
+ permit 172.20.99.0 0.0.0.255
+ exit
+interface GigabitEthernet0/0/0
+ ip address 172.20.99.1 255.255.255.0
+ no shutdown
+ exit
+interface GigabitEthernet0/0/1
+ vrf forwarding MGMT
+ ip address 172.20.0.1 255.255.255.252
+ no shutdown
+ exit
+ip dhcp excluded-address 172.20.30.254
+ip dhcp pool VLAN30-POOL
+ network 172.20.30.0 255.255.255.0
+ default-router 172.20.30.254
+ dns-server 8.8.8.8
+ exit
+ip dhcp excluded-address 172.20.40.254
+ip dhcp pool VLAN40-POOL
+ network 172.20.40.0 255.255.255.0
+ default-router 172.20.40.254
+ dns-server 8.8.8.8
+ exit
+ip route 172.20.30.0 255.255.255.0 172.20.0.2
+ip route 172.20.40.0 255.255.255.0 172.20.0.2
+username oobadmin privilege 15 secret Oob-Adm1n-1C
+ip domain name ops.lab
+crypto key generate rsa modulus 2048
+ip ssh version 2
+line vty 0 15
+ login local
+ transport input ssh
+ access-class MGMT-ONLY in vrf-also
+ exit
+end
+-- checks: show ip interface brief | show ip dhcp binding | show ip dhcp pool | show ip route | show ip route vrf MGMT | show ip ssh
+
+===== TEST STEPS
+# 1. Cables (before anything else)
+  R1 :: show ip interface brief  => G0/0/0, G0/0/1: up / up
+  DSW1 :: show interfaces status | include connected  => G1/0/1, G1/0/24 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors.
+  SW1 :: show interfaces status | include connected  => G1/0/1, G1/0/3, G1/0/13 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors. Check the Vlan column: G1/0/3 = VLAN 30 (PC-A), G1/0/13 = VLAN 40 (PC-B). A PC port still showing VLAN 1 means the paste lost lines: paste that switch's block again.
+# 2. Every link, device to device
+  R1 :: ping 172.20.0.2  => !!!!!  DSW1 G1/0/24
+  R1 :: ping 172.20.99.10  => !!!!!  PC-M (works once that PC is set up)
+# 4. PCs (Wi-Fi OFF on every PC that is cabled to the rack)
+  PC on SW1 G1/0/3 (VLAN 30) :: ipconfig /release · ipconfig /renew · ping 172.20.30.254  => an address in 172.20.30.0/24, gateway 172.20.30.254. Replies.
+  PC on SW1 G1/0/13 (VLAN 40) :: ipconfig /release · ipconfig /renew · ping 172.20.40.254  => an address in 172.20.40.0/24, gateway 172.20.40.254. Replies.
+  PC-M :: ping 172.20.99.1  => Replies.

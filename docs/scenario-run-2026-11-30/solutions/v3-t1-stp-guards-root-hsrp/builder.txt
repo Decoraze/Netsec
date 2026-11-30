@@ -1,0 +1,224 @@
+SCENARIO: v3-t1-stp-guards-root-hsrp
+TOOL: ict2217-topology-config-builder.html @ 8c62da0 (EtherChannel, final 30 Nov) (engine driven by node, not the page)
+
+STEPS (everything done in the builder, in order)
+  DEVICE l3sw DSW1
+  DEVICE l3sw DSW2
+  DEVICE l2sw SW1
+  DEVICE l2sw SW2
+  DEVICE pc PC-A
+  DEVICE pc PC-B
+  CABLE DSW1 G1/0/11 - DSW2 G1/0/11
+  CABLE DSW1 G1/0/12 - DSW2 G1/0/12
+  CABLE DSW1 G1/0/1 - SW1 G1/0/23
+  CABLE DSW2 G1/0/1 - SW1 G1/0/24
+  CABLE DSW1 G1/0/2 - SW2 G1/0/23
+  CABLE DSW2 G1/0/2 - SW2 G1/0/24
+  CABLE SW1 G1/0/1 - PC-A NIC
+  CABLE SW2 G1/0/13 - PC-B NIC
+  RANGE SW1 G1/0/1-12 = VLAN 10
+  RANGE SW1 G1/0/13-20 = VLAN 20
+  RANGE SW2 G1/0/1-12 = VLAN 10
+  RANGE SW2 G1/0/13-20 = VLAN 20
+  QUESTION pasted. Builder ticked: Rack 4B → Appendix A set | SW2: ports G1/0/1 - 12 = VLAN 10 (already set) | SW2: ports G1/0/13 - 20 = VLAN 20 (already set)
+    hint: STP / BPDU guard: tick it on the right switch range by hand.
+    hint: STP / BPDU guard: tick it on the right switch range by hand.
+    hint: STP / BPDU guard: tick it on the right switch range by hand.
+    hint: STP / BPDU guard: tick it on the right switch range by hand.
+    hint: STP / BPDU guard: tick it on the right switch range by hand.
+    hint: Redundancy: the tool ticks it by itself when two L3 switches share the VLANs or the switches form a loop.
+  TABLE BAD | DSW1 | VLAN 10 | 192.168.10.2 | 255.255.255.0 | - | - |  ->  no interface name found in this line
+  TABLE BAD | DSW1 | VLAN 20 | 192.168.20.2 | 255.255.255.0 | - | - |  ->  no interface name found in this line
+  TABLE BAD | DSW2 | VLAN 10 | 192.168.10.3 | 255.255.255.0 | - | - |  ->  no interface name found in this line
+  TABLE BAD | DSW2 | VLAN 20 | 192.168.20.3 | 255.255.255.0 | - | - |  ->  no interface name found in this line
+  TABLE ok  | PC-A | NIC | 192.168.10.11 | 255.255.255.0 | 192.168.10.1 | - |  ->  PC-A = 192.168.10.11/24. VLAN 10 set to static: no DHCP pool or relay for it. If other PCs in VLAN 10 use DHCP, set it back to DHCP in the grid
+  TABLE ok  | PC-B | NIC | 192.168.20.22 | 255.255.255.0 | 192.168.20.1 | - |  ->  PC-B = 192.168.20.22/24. VLAN 20 set to static: no DHCP pool or relay for it. If other PCs in VLAN 20 use DHCP, set it back to DHCP in the grid
+  BY HAND: grid DSW1 Vlan10 = 192.168.10.2/24
+  BY HAND: grid DSW1 Vlan20 = 192.168.20.2/24
+  BY HAND: grid DSW2 Vlan10 = 192.168.10.3/24
+  BY HAND: grid DSW2 Vlan20 = 192.168.20.3/24
+  BY HAND: SW1 G1/0/1-12: tick STP / BPDU guard (item 1)
+  BY HAND: SW1: Auto-recover after (s) = 30 (item 1)
+  BY HAND: SW2 G1/0/1-12: tick STP / BPDU guard (item 2; no auto-recover on SW2)
+  BY HAND: DSW1 and DSW2: tick Root guard (item 3, ports towards the access switches)
+  BY HAND: EtherChannel mode: DSW1 = desirable (PAgP, starts), DSW2 = auto (PAgP, only answers)
+
+WARNINGS (the builder's Checks tab)
+  none
+
+===== SW1 (access switch)
+enable
+configure terminal
+hostname SW1
+spanning-tree mode rapid-pvst
+vlan 10
+ name VLAN10
+ exit
+vlan 20
+ name VLAN20
+ exit
+errdisable recovery cause bpduguard
+errdisable recovery interval 30
+interface range GigabitEthernet1/0/23 - 24
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/1 - 12
+ switchport mode access
+ switchport access vlan 10
+ spanning-tree portfast
+ spanning-tree bpduguard enable
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/13 - 20
+ switchport mode access
+ switchport access vlan 20
+ spanning-tree portfast
+ no shutdown
+ exit
+end
+-- checks: show vlan brief | show interfaces trunk | show interfaces status err-disabled | show spanning-tree interface GigabitEthernet1/0/1 detail | show spanning-tree vlan 10
+
+===== SW2 (access switch)
+enable
+configure terminal
+hostname SW2
+spanning-tree mode rapid-pvst
+vlan 10
+ name VLAN10
+ exit
+vlan 20
+ name VLAN20
+ exit
+interface range GigabitEthernet1/0/23 - 24
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/1 - 12
+ switchport mode access
+ switchport access vlan 10
+ spanning-tree portfast
+ spanning-tree bpduguard enable
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/13 - 20
+ switchport mode access
+ switchport access vlan 20
+ spanning-tree portfast
+ no shutdown
+ exit
+end
+-- checks: show vlan brief | show interfaces trunk | show spanning-tree interface GigabitEthernet1/0/1 detail | show spanning-tree vlan 10
+
+===== DSW1 (L3 distribution switch)
+enable
+configure terminal
+hostname DSW1
+ip routing
+spanning-tree mode rapid-pvst
+vlan 10
+ name VLAN10
+ exit
+vlan 20
+ name VLAN20
+ exit
+spanning-tree vlan 10,20 root primary
+interface range GigabitEthernet1/0/1 - 2
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20
+ spanning-tree guard root
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/11 - 12
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20
+ channel-group 1 mode desirable
+ no shutdown
+ exit
+interface Port-channel1
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20
+ exit
+interface Vlan10
+ ip address 192.168.10.2 255.255.255.0
+ standby 10 ip 192.168.10.1
+ standby 10 priority 110
+ standby 10 preempt
+ no shutdown
+ exit
+interface Vlan20
+ ip address 192.168.20.2 255.255.255.0
+ standby 20 ip 192.168.20.1
+ standby 20 priority 110
+ standby 20 preempt
+ no shutdown
+ exit
+end
+-- checks: show vlan brief | show ip interface brief | show interfaces trunk | show etherchannel summary | show spanning-tree vlan 10 | show standby brief
+
+===== DSW2 (L3 distribution switch)
+enable
+configure terminal
+hostname DSW2
+ip routing
+spanning-tree mode rapid-pvst
+vlan 10
+ name VLAN10
+ exit
+vlan 20
+ name VLAN20
+ exit
+spanning-tree vlan 10,20 root secondary
+interface range GigabitEthernet1/0/1 - 2
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20
+ spanning-tree guard root
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/11 - 12
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20
+ channel-group 1 mode auto
+ no shutdown
+ exit
+interface Port-channel1
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20
+ exit
+interface Vlan10
+ ip address 192.168.10.3 255.255.255.0
+ standby 10 ip 192.168.10.1
+ standby 10 preempt
+ no shutdown
+ exit
+interface Vlan20
+ ip address 192.168.20.3 255.255.255.0
+ standby 20 ip 192.168.20.1
+ standby 20 preempt
+ no shutdown
+ exit
+end
+-- checks: show vlan brief | show ip interface brief | show interfaces trunk | show etherchannel summary | show spanning-tree vlan 10 | show standby brief
+
+===== TEST STEPS
+# 1. Cables (before anything else)
+  DSW1 :: show interfaces status | include connected  => G1/0/1, G1/0/2, G1/0/11, G1/0/12 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors.
+  DSW2 :: show interfaces status | include connected  => G1/0/1, G1/0/2, G1/0/11, G1/0/12 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors.
+  SW1 :: show interfaces status | include connected  => G1/0/1, G1/0/23, G1/0/24 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors. Check the Vlan column: G1/0/1 = VLAN 10 (PC-A). A PC port still showing VLAN 1 means the paste lost lines: paste that switch's block again.
+  SW2 :: show interfaces status | include connected  => G1/0/13, G1/0/23, G1/0/24 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors. Check the Vlan column: G1/0/13 = VLAN 20 (PC-B). A PC port still showing VLAN 1 means the paste lost lines: paste that switch's block again.
+# 2. Every link, device to device
+  DSW1 :: show standby brief  => every group says Active on one L3 switch and Standby on the other. None says Init.
+  DSW2 :: show standby brief  => every group says Active on one L3 switch and Standby on the other. None says Init.
+# 4. PCs (Wi-Fi OFF on every PC that is cabled to the rack)
+  PC on SW1 G1/0/1 (VLAN 10) :: ping 192.168.10.1  => Replies.
+  PC on SW1 G1/0/13 (VLAN 20) :: ping 192.168.20.1  => Replies.
+  PC-A :: ping 192.168.10.1  => Replies.
+  PC-B :: ping 192.168.20.1  => Replies.
+# 5. One L3 switch down (pull its cables, do not power it off)
+  DSW1 down :: Unplug at DSW1: G1/0/1, G1/0/2, G1/0/11, G1/0/12. Wait 15 seconds. PC: ipconfig /release · ipconfig /renew. On DSW2: show standby brief  => The PC still gets an address and pings. DSW2 says Active for every group. Plug the cables back and wait 30 seconds before the next test.
+  DSW2 down :: Unplug at DSW2: G1/0/1, G1/0/2, G1/0/11, G1/0/12. Wait 15 seconds. PC: ipconfig /release · ipconfig /renew. On DSW1: show standby brief  => The PC still gets an address and pings. DSW1 says Active for every group. Plug the cables back and wait 30 seconds before the next test.
+  proof SW1 :: show spanning-tree interface GigabitEthernet1/0/1 detail  => Bpdu guard is enabled
+  proof SW1 :: show errdisable recovery  => the causes you use say Enabled; Timer interval: 30 seconds
+  proof SW2 :: show spanning-tree interface GigabitEthernet1/0/1 detail  => Bpdu guard is enabled

@@ -1,0 +1,226 @@
+SCENARIO: v3-t3-ssh-oob-vrf
+TOOL: ict2217-topology-config-builder.html @ 8c62da0 (EtherChannel, final 30 Nov) (engine driven by node, not the page)
+
+STEPS (everything done in the builder, in order)
+  DEVICE router R1
+  DEVICE router R2
+  DEVICE l3sw DSW1
+  DEVICE l2sw SW1
+  DEVICE l2sw SW2
+  DEVICE pc PC-A
+  DEVICE pc PC-B
+  DEVICE pc PC-M
+  CABLE R1 G0/0/1 - DSW1 G1/0/1
+  CABLE DSW1 G1/0/24 - SW1 G1/0/24
+  CABLE SW1 G1/0/3 - PC-A NIC
+  CABLE SW1 G1/0/12 - PC-B NIC
+  CABLE R1 G0/0/0 - SW2 G1/0/1
+  CABLE R2 G0/0/1 - SW2 G1/0/2
+  CABLE PC-M NIC - SW2 G1/0/3
+  RANGE SW1 G1/0/1-10 = VLAN 10
+  RANGE SW1 G1/0/11-20 = VLAN 20
+  QUESTION pasted. Builder ticked: DSW1: ports G1/0/1-10 = VLAN 10 | DSW1: ports G1/0/11-20 = VLAN 20 | R1 = DHCP server | R1 → SSH
+    hint: Syslog / NTP / NetFlow / views / privilege / VRF mentioned: tick them under Topic 3 on the device.
+  TABLE ok  | R1 | G0/0/1 | 10.10.1.1 | 255.255.255.252 | - | - |  ->  R1 G0/0/1 = 10.10.1.1/30
+  TABLE ok  | R1 | G0/0/0 | 192.168.99.1 | 255.255.255.0 | - | - |  ->  R1 G0/0/0 = 192.168.99.1/24
+  TABLE ok  | R2 | G0/0/1 | 192.168.99.2 | 255.255.255.0 | - | - |  ->  R2 G0/0/1 = 192.168.99.2/24
+  TABLE ok  | DSW1 | G1/0/1 | Suitable IP | 255.255.255.252 | - | - |  ->  VLAN 10 on DSW1: DHCP /30
+  TABLE BAD | DSW1 | VLAN 10 | 192.168.10.254 | 255.255.255.0 | - | - |  ->  no interface name found in this line
+  TABLE BAD | DSW1 | VLAN 20 | 192.168.20.254 | 255.255.255.0 | - | - |  ->  no interface name found in this line
+  TABLE ok  | PC-A | NIC | DHCP | 255.255.255.0 | 192.168.10.254 | 8.8.8.8 |  ->  PC-A: DHCP client (VLAN 10 on DHCP)
+  TABLE ok  | PC-B | NIC | DHCP | 255.255.255.0 | 192.168.20.254 | 8.8.8.8 |  ->  PC-B: DHCP client (VLAN 20 on DHCP)
+  TABLE ok  | PC-M | NIC | 192.168.99.10 | 255.255.255.0 | 192.168.99.1 | - |  ->  PC-M = 192.168.99.10/24
+  BY HAND: DSW1: remove the two ranges the question paste added there (G1/0/1-10 and G1/0/11-20 are SW1 ports; DSW1 G1/0/1 is the routed link to R1). Then press Apply on the table again
+  TABLE ok  | R1 | G0/0/1 | 10.10.1.1 | 255.255.255.252 | - | - |  ->  R1 G0/0/1 = 10.10.1.1/30
+  TABLE ok  | R1 | G0/0/0 | 192.168.99.1 | 255.255.255.0 | - | - |  ->  R1 G0/0/0 = 192.168.99.1/24
+  TABLE ok  | R2 | G0/0/1 | 192.168.99.2 | 255.255.255.0 | - | - |  ->  R2 G0/0/1 = 192.168.99.2/24
+  TABLE ok  | DSW1 | G1/0/1 | Suitable IP | 255.255.255.252 | - | - |  ->  DSW1 G1/0/1: filled in automatically (suitable IP)
+  TABLE BAD | DSW1 | VLAN 10 | 192.168.10.254 | 255.255.255.0 | - | - |  ->  no interface name found in this line
+  TABLE BAD | DSW1 | VLAN 20 | 192.168.20.254 | 255.255.255.0 | - | - |  ->  no interface name found in this line
+  TABLE ok  | PC-A | NIC | DHCP | 255.255.255.0 | 192.168.10.254 | 8.8.8.8 |  ->  PC-A: DHCP client (VLAN 10 on DHCP)
+  TABLE ok  | PC-B | NIC | DHCP | 255.255.255.0 | 192.168.20.254 | 8.8.8.8 |  ->  PC-B: DHCP client (VLAN 20 on DHCP)
+  TABLE ok  | PC-M | NIC | 192.168.99.10 | 255.255.255.0 | 192.168.99.1 | - |  ->  PC-M = 192.168.99.10/24
+  BY HAND: VLAN 10 {"gw":"192.168.10.254","prefix":"24"}
+  BY HAND: VLAN 20 {"gw":"192.168.20.254","prefix":"24"}
+  BY HAND: Names and secrets: local user netadmin / Adm1n-Pa55, domain ict2217.lab (requirement 2)
+  BY HAND: R1 Topic 3 SSH: SSH login retries 3, SSH time-out 60 s (requirement 2)
+  BY HAND: R1 Login protection: tick "Console asks for the local username (login local)" (requirement 2)
+  BY HAND: R1 Topic 3: tick "Management port in VRF MGMT", port G0/0/0, IP/prefix 192.168.99.1/24, tick "NTP and syslog also go over the VRF" (requirements 1 and 4)
+  BY HAND: R2 Topic 3 NTP: "the NTP server (master)", stratum 3, untick "Authenticated (key 1)" (requirement 4 gives no key)
+  BY HAND: R1 Topic 3 NTP: "an NTP client", NTP server IP 192.168.99.2, untick "Authenticated (key 1)" (requirement 4; part 3: R2 at 192.168.99.2 inside VRF MGMT)
+  BY HAND: R1 Custom ACL: extended NO-USER-SSH on G0/0/1 in: "deny tcp any 10.10.1.1 22", "permit ip any any" (requirement 3; part 3: on R1, port towards DSW1, packets coming in)
+
+WARNINGS (the builder's Checks tab)
+  none
+
+===== SW1 (access switch)
+enable
+configure terminal
+hostname SW1
+vlan 10
+ name VLAN10
+ exit
+vlan 20
+ name VLAN20
+ exit
+interface GigabitEthernet1/0/24
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/1 - 10
+ switchport mode access
+ switchport access vlan 10
+ spanning-tree portfast
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/11 - 20
+ switchport mode access
+ switchport access vlan 20
+ spanning-tree portfast
+ no shutdown
+ exit
+end
+-- checks: show vlan brief | show interfaces trunk
+
+===== SW2 (plain L2 switch on a shared segment)
+enable
+configure terminal
+hostname SW2
+interface range GigabitEthernet1/0/1 - 2
+ switchport mode access
+ switchport access vlan 1
+ no shutdown
+ exit
+interface GigabitEthernet1/0/3
+ switchport mode access
+ switchport access vlan 1
+ spanning-tree portfast
+ no shutdown
+ exit
+end
+-- checks: show interfaces status
+
+===== DSW1 (L3 distribution switch)
+enable
+configure terminal
+hostname DSW1
+ip routing
+vlan 10
+ name VLAN10
+ exit
+vlan 20
+ name VLAN20
+ exit
+interface GigabitEthernet1/0/1
+ no switchport
+ ip address 10.10.1.2 255.255.255.252
+ no shutdown
+ exit
+interface GigabitEthernet1/0/24
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20
+ no shutdown
+ exit
+interface Vlan10
+ ip address 192.168.10.254 255.255.255.0
+ ip helper-address 10.10.1.1
+ no shutdown
+ exit
+interface Vlan20
+ ip address 192.168.20.254 255.255.255.0
+ ip helper-address 10.10.1.1
+ no shutdown
+ exit
+ip route 192.168.99.0 255.255.255.0 10.10.1.1
+end
+-- checks: show vlan brief | show ip interface brief | show interfaces trunk | show ip route
+
+===== R1 (internal router, DHCP server)
+enable
+configure terminal
+hostname R1
+vrf definition MGMT
+ address-family ipv4
+ exit-address-family
+ exit
+interface GigabitEthernet0/0/0
+ vrf forwarding MGMT
+ ip address 192.168.99.1 255.255.255.0
+ no shutdown
+ exit
+interface GigabitEthernet0/0/1
+ ip address 10.10.1.1 255.255.255.252
+ no shutdown
+ exit
+ip dhcp excluded-address 192.168.10.254
+ip dhcp pool VLAN10-POOL
+ network 192.168.10.0 255.255.255.0
+ default-router 192.168.10.254
+ dns-server 8.8.8.8
+ exit
+ip dhcp excluded-address 192.168.20.254
+ip dhcp pool VLAN20-POOL
+ network 192.168.20.0 255.255.255.0
+ default-router 192.168.20.254
+ dns-server 8.8.8.8
+ exit
+ip route 192.168.10.0 255.255.255.0 10.10.1.2
+ip route 192.168.20.0 255.255.255.0 10.10.1.2
+username netadmin privilege 15 secret Adm1n-Pa55
+ip domain name ict2217.lab
+crypto key generate rsa modulus 2048
+ip ssh version 2
+ip ssh authentication-retries 3
+ip ssh time-out 60
+ntp server vrf MGMT 192.168.99.2
+line console 0
+ login local
+ exit
+line vty 0 15
+ login local
+ transport input ssh
+ exit
+ip access-list extended NO-USER-SSH
+ deny tcp any host 10.10.1.1 eq 22
+ permit ip any any
+ exit
+interface GigabitEthernet0/0/1
+ ip access-group NO-USER-SSH in
+ exit
+end
+-- checks: show ip interface brief | show ip dhcp binding | show ip dhcp pool | show ip route | show ip route vrf MGMT | show ntp status | show ntp associations | show ip ssh | show access-lists
+
+===== R2 (internal router)
+enable
+configure terminal
+hostname R2
+interface GigabitEthernet0/0/1
+ ip address 192.168.99.2 255.255.255.0
+ no shutdown
+ exit
+ip route 10.10.1.0 255.255.255.252 192.168.99.1
+ip route 192.168.10.0 255.255.255.0 192.168.99.1
+ip route 192.168.20.0 255.255.255.0 192.168.99.1
+ntp master 3
+end
+-- checks: show ip interface brief | show ip route | show ntp status | show ntp associations
+
+===== TEST STEPS
+# 1. Cables (before anything else)
+  R1 :: show ip interface brief  => G0/0/0, G0/0/1: up / up
+  R2 :: show ip interface brief  => G0/0/1: up / up
+  DSW1 :: show interfaces status | include connected  => G1/0/1, G1/0/24 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors.
+  SW1 :: show interfaces status | include connected  => G1/0/3, G1/0/12, G1/0/24 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors. Check the Vlan column: G1/0/3 = VLAN 10 (PC-A), G1/0/12 = VLAN 20 (PC-B). A PC port still showing VLAN 1 means the paste lost lines: paste that switch's block again.
+  SW2 :: show interfaces status | include connected  => G1/0/1, G1/0/2, G1/0/3 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors.
+# 2. Every link, device to device
+  R1 :: ping 10.10.1.2  => !!!!!  DSW1 G1/0/1
+  R1 :: ping 192.168.99.2  => !!!!!  R2 G0/0/1
+  R1 :: ping 192.168.99.10  => !!!!!  PC-M (works once that PC is set up)
+  R2 :: ping 192.168.99.10  => !!!!!  PC-M (works once that PC is set up)
+# 4. PCs (Wi-Fi OFF on every PC that is cabled to the rack)
+  PC on SW1 G1/0/1 (VLAN 10) :: ipconfig /release · ipconfig /renew · ping 192.168.10.254  => an address in 192.168.10.0/24, gateway 192.168.10.254. Replies.
+  PC on SW1 G1/0/11 (VLAN 20) :: ipconfig /release · ipconfig /renew · ping 192.168.20.254  => an address in 192.168.20.0/24, gateway 192.168.20.254. Replies.
+  PC-M :: ping 192.168.99.1  => Replies.
+  proof R1 :: show ntp status  => Clock is synchronized, with a stratum one higher than its server. show ntp associations: a * in front of the server. Allow 1 to 3 minutes after pasting.
+  proof R2 :: show ntp status  => Clock is synchronized, with a stratum one higher than its server. show ntp associations: a * in front of the server. Allow 1 to 3 minutes after pasting.

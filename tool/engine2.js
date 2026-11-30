@@ -99,10 +99,13 @@ function dhcpPlan(C){ var st=C.st; C.dhcp={pools:{},helper:{},flows:[],server:nu
 
 /* ================= TOPIC 3 (IOS) ================= */
 function srvIp(C,d,role,typed){ var t=String(typed||'').trim(); if(t) return ip2n(t)!==null?t:null; var r=C.roleIp(role); return r.length&&r[0].ip?r[0].ip:null; }
-function t3ios(C,d){ var st=C.st, S=st.secrets, t=d.cfg.t3, a=t.aaa, o={pre:[],ifs:{},post:[],part2:[],ver:[],flows:[],any:false}, P=o.post, con=[], vty=[];
+function t3ios(C,d){ var st=C.st, S=st.secrets, KID=(/^\d{1,10}$/.test(String(st.secrets.ntpKeyId||'').trim())?String(st.secrets.ntpKeyId).trim():'1'), t=d.cfg.t3, a=t.aaa, o={pre:[],ifs:{},post:[],part2:[],ver:[],flows:[],any:false}, P=o.post, con=[], vty=[];
   function ifx(port){ port=expandPort(port); return (o.ifs[port]=o.ifs[port]||{first:[],lines:[],ip:null}); }
   var swv=isSwitch(d), VN=swv?'Mgmt-vrf':'MGMT'; if(swv&&t.vrf.on&&!String(t.vrf.port||'').trim()) t={__proto__:t,vrf:{on:true,port:'GigabitEthernet0/0',ip:t.vrf.ip,svc:t.vrf.svc}};
   var vrf=t.vrf.on&&String(t.vrf.port||'').trim(), vk=(vrf&&t.vrf.svc)?' vrf '+VN:'';
+  if(vrf&&!swv){ var vpk=d.id+'|'+expandPort(t.vrf.port), vend=(C.ends[d.id]||[]).filter(function(e){ return e.port===expandPort(t.vrf.port); })[0];
+    var vseg=C.mem[vpk]?C.mem[vpk].seg:null, vData=vend&&(vend.o.d.type==='fw'||vend.o.d.type==='l3sw'||(vseg&&(vseg.kind==='vlan'||vseg.members.some(function(m){ return m.d!==d&&(m.kind==='routed'||m.kind==='svi'||(m.kind==='l3'&&m.d.type==='fw')); }))));
+    if(vData) C.warn(d.name+': the management VRF is on '+shortPort(expandPort(t.vrf.port))+', which is cabled to '+vend.o.d.name+' (part of the data network). Once that port is in the VRF, routes, DHCP relay and pings across it stop working. The VRF belongs on a spare port that leads only to the management PC; check the paper\'s port.',d.name); }
   if(vrf){ o.any=true; if(!swv) o.pre.push('vrf definition MGMT',' address-family ipv4',' exit-address-family',' exit'); var vi=parseCidr(t.vrf.ip), x=ifx(t.vrf.port); if(swv){ x.mgmt=true; C.note(d.name,'interface '+expandPort(t.vrf.port),'On the Catalyst switches the management port Gi0/0 already sits in the built-in VRF "Mgmt-vrf", so no VRF is created and no vrf forwarding line is needed'); } else x.first.push(' vrf forwarding MGMT'); if(vi) x.ip=' ip address '+vi.ip+' '+vi.mask; else C.warn('Management VRF: type the management IP as IP/prefix.',d.name); o.ver.push('show ip route vrf '+VN); }
   if(t.netflow.on){ o.any=true; var col=srvIp(C,d,'netflow',t.netflow.collector);
     o.pre.push('flow record NF-RECORD',' match ipv4 source address',' match ipv4 destination address',' match transport source-port',' match transport destination-port',' match ipv4 protocol');
@@ -142,21 +145,26 @@ function t3ios(C,d){ var st=C.st, S=st.secrets, t=d.cfg.t3, a=t.aaa, o={pre:[],i
     o.ver.push('show privilege'); }
   if(t.syslog.on){ o.any=true; var sy=srvIp(C,d,'syslog',t.syslog.server); if(t.syslog.ts) P.push('service timestamps log datetime msec'); P.push('logging host '+(sy||'<SYSLOG_SERVER_IP>')+vk,'logging trap '+(t.syslog.level||'informational'));
     if(String(t.syslog.src||'').trim()) P.push('logging source-interface '+expandPort(t.syslog.src)); if(!sy) C.warn('Syslog: no server IP. Tick the Syslog role on a server or type the IP.',d.name); else o.flows.push({toIp:sy,proto:'udp',port:'syslog',what:'syslog'}); o.ver.push('show logging'); }
-  if(t.ntp.mode==='master'){ o.any=true; P.push('ntp master '+(t.ntp.stratum||'3')); if(t.ntp.auth) P.push('ntp authentication-key 1 md5 '+S.ntpKey,'ntp trusted-key 1');
+  if(t.ntp.mode==='master'){ o.any=true; P.push('ntp master '+(t.ntp.stratum||'3')); if(t.ntp.auth) P.push('ntp authentication-key '+KID+' md5 '+S.ntpKey,'ntp trusted-key '+KID);
     if(t.ntp.serveOnly){ var sn=parseCidr(t.ntp.serveNet); P.push('access-list 20 permit '+(sn?sn.net+' '+sn.wc:'<CLIENT_NETWORK> <WILDCARD>'),'ntp access-group serve-only 20'); if(!sn) C.warn('NTP serve-only: type the client network as network/prefix.',d.name); }
     o.ver.push('show ntp status','show ntp associations'); }
   if(t.ntp.mode==='client'){ o.any=true; var ns=String(t.ntp.server||'').trim()||null;
     if(!ns){ var r=C.roleIp('ntp'); if(r.length&&r[0].ip) ns=r[0].ip; }
     if(!ns){ var ms=st.devices.filter(function(x){return x!==d&&x.cfg.t3&&x.cfg.t3.ntp.mode==='master';})[0]||st.devices.filter(function(x){ return x!==d&&x.cfg.t3&&x.cfg.t3.ntp.mode==='client'&&String(x.cfg.t3.ntp.server||'').trim()&&C.rt[x.id]&&C.rt[x.id].conn.some(function(c){ return c.seg.members.some(function(m){return m.d===d;}); }); })[0]; /* a neighbour that itself syncs upstream can serve us */ if(ms){ var fh=C.firstHops(ms.id,[d.id]); if(fh.length&&C.ip[fh[0].my.key]) ns=C.ip[fh[0].my.key].ip; else { var same=null; (C.rt[ms.id]?C.rt[ms.id].conn:[]).forEach(function(c){ if(c.seg.members.some(function(m){return m.d===d;})&&C.ip[c.m.key]) same=C.ip[c.m.key].ip; }); ns=same||C.devIp(ms); } } }
-    var nsN=ns?ip2n(ns):null, extNtp=!!(ns&&nsN!==null&&!vk&&C.edges.indexOf(d)>=0&&!C.segs.some(function(sg){ return sg.kind!=='wan'&&sg.net&&nsN>=sg.net.netn&&nsN<=sg.net.bcn; })&&!(t.ntp.auth&&t.ntp.upKey));
+    var nsN=ns?ip2n(ns):null, nsName=!!(ns&&nsN===null&&/[a-z]/i.test(ns)&&/\./.test(ns)), extNtp=!!(ns&&(nsN!==null||nsName)&&!vk&&C.edges.indexOf(d)>=0&&(nsName||!C.segs.some(function(sg){ return sg.kind!=='wan'&&sg.net&&nsN>=sg.net.netn&&nsN<=sg.net.bcn; }))&&!(t.ntp.auth&&t.ntp.upKey));
+    if(nsName&&!extNtp) C.warn(d.name+': the NTP server "'+ns+'" is a name. Only the edge router can use an Internet name (it gets ip name-server). Here, type the server\'s IP address instead.',d.name);
+    if(nsName&&extNtp){ var dnsS=(function(){ var v=Object.keys(st.vlans||{}).map(function(k){return String((st.vlans[k]||{}).dns||'').trim();}).filter(function(x){return ip2n(x)!==null;})[0]; return v||'8.8.8.8'; })();
+      C.warn(d.name+': the NTP server "'+ns+'" is a name, so ip name-server '+dnsS+' is added. Check: ping '+ns+' must show an address. If the name does not resolve on the rack, type an IP instead (216.239.35.0 synced on rack 1D).',d.name); }
     if(extNtp){ /* Internet time source: it does not share the key, and the edge router's own ISP-link address is not translated by NAT (rack 1D, 29 Nov: ping from it fails) */
       var inP=null; Object.keys(C.mem).forEach(function(k){ var mm=C.mem[k]; if(!inP&&mm.d===d&&mm.seg.kind!=='wan'&&mm.kind!=='mgmt'&&C.ip[k]&&C.ip[k].ip) inP=mm.port; });
-      if(t.ntp.auth) P.push('ntp authentication-key 1 md5 '+S.ntpKey,'ntp trusted-key 1');
+      if(nsName){ P.push('ip name-server '+dnsS); if(inP&&!d.cfg.noNat) P.push('ip domain lookup source-interface '+inP);
+        C.note(d.name,'ip name-server '+dnsS+(inP&&!d.cfg.noNat?' + ip domain lookup source-interface '+inP:''),'The NTP server is given as a name ('+ns+'), so '+d.name+' needs a DNS server.'+(inP&&!d.cfg.noNat?' The lookup is sent from the inside port so NAT translates it (the ISP-link address does not reach the Internet).':'')); }
+      if(t.ntp.auth) P.push('ntp authentication-key '+KID+' md5 '+S.ntpKey,'ntp trusted-key '+KID);
       if(inP&&!d.cfg.noNat) P.push('ntp source '+inP); P.push('ntp server '+ns);
-      C.note(d.name,'ntp server '+ns+' without key, ntp source '+(inP||'-'),'An Internet time source does not have your key, so '+d.name+' syncs to it unauthenticated and still serves authenticated time (key 1) to the devices behind it.'+(d.cfg.noNat?'':' ntp source sends from an inside address so NAT translates it.'));
+      C.note(d.name,'ntp server '+ns+' without key, ntp source '+(inP||'-'),'An Internet time source does not have your key, so '+d.name+' syncs to it unauthenticated and still serves authenticated time (key '+KID+') to the devices behind it.'+(d.cfg.noNat?'':' ntp source sends from an inside address so NAT translates it.'));
       C.warn(d.name+': the NTP server '+ns+' is on the Internet. Check it answers: ping '+ns+(d.cfg.noNat?'':' source '+(inP||'<inside port>'))+', then show ntp associations. ntp authenticate is left out on purpose: with it, '+d.name+' refuses a server that does not have your key, and then nothing behind it syncs. Say so if the examiner asks.',d.name); }
-    else { if(t.ntp.auth) P.push('ntp authentication-key 1 md5 '+S.ntpKey,'ntp trusted-key 1','ntp authenticate');
-    P.push('ntp server'+vk+' '+(ns||'<NTP_SERVER_IP>')+(t.ntp.auth?' key 1':'')); } if(!ns) C.warn('NTP client: no server IP. Set another device as NTP master, tick the NTP role on a server, or type the IP.',d.name); else o.flows.push({toIp:ns,proto:'udp',port:'ntp',what:'NTP'});
+    else { if(t.ntp.auth) P.push('ntp authentication-key '+KID+' md5 '+S.ntpKey,'ntp trusted-key '+KID,'ntp authenticate');
+    P.push('ntp server'+vk+' '+(ns||'<NTP_SERVER_IP>')+(t.ntp.auth?' key '+KID:'')); } if(!ns) C.warn('NTP client: no server IP. Set another device as NTP master, tick the NTP role on a server, or type the IP.',d.name); else o.flows.push({toIp:ns,proto:'udp',port:'ntp',what:'NTP'});
     o.ver.push('show ntp status','show ntp associations'); }
   if(con.length) P.push.apply(P,['line console 0'].concat(con,[' exit']));
   if(t.ssh.on||vty.length){ var v=['line vty 0 15']; if(vty.length) v=v.concat(vty); else if(t.ssh.on&&!(a.on||t.view.on)) v.push(' login local');
@@ -168,7 +176,7 @@ function t3ios(C,d){ var st=C.st, S=st.secrets, t=d.cfg.t3, a=t.aaa, o={pre:[],i
     q.push('end'); o.ver.push('show parser view','enable view '+t.view.name); }
   return o; }
 function weakRun(pw){ pw=String(pw||''); for(var i=0;i+2<pw.length;i++){ var x=pw.charCodeAt(i), y=pw.charCodeAt(i+1), z=pw.charCodeAt(i+2); if((y-x===1&&z-y===1)||(y-x===-1&&z-y===-1)||(x===y&&y===z)) return true; } return false; }
-function t3asa(C,d,zoneFor){ var st=C.st, S=st.secrets, t=d.cfg.t3, a=t.aaa, P=[], ver=[], any=false;
+function t3asa(C,d,zoneFor){ var st=C.st, S=st.secrets, KID=(/^\d{1,10}$/.test(String(st.secrets.ntpKeyId||'').trim())?String(st.secrets.ntpKeyId).trim():'1'), t=d.cfg.t3, a=t.aaa, P=[], ver=[], any=false;
   function zn(ip){ var z=zoneFor(ip); return z?z.name:'<NAMEIF>'; }
   var fwPass=S.pass, swapped=false; if(!C.pt&&S.pass===SECRETS.pass&&weakRun(S.pass)){ fwPass='Cisco135'; swapped=true; } /* the untouched default is refused by the lab firewall: use the form it accepted on rack 1D */
   if(t.ssh.on||a.on){ any=true; P.push('username '+S.user+' password '+fwPass+' privilege 15'); if(swapped) C.note(d.name,'username '+S.user+' password Cisco135','The default password Cisco123 is refused by the lab firewall (3 characters counting up), so the firewall gets Cisco135. The routers and switches keep Cisco123. If the paper gives a password, type it in "Names and secrets"'); }
@@ -187,8 +195,9 @@ function t3asa(C,d,zoneFor){ var st=C.st, S=st.secrets, t=d.cfg.t3, a=t.aaa, P=[
     P.push('ssh '+(an?an.net+' '+an.mask:'<ALLOWED_NETWORK> <MASK>')+' '+zname); if(C.pt) P.push('ssh version 2'); ver.push('show ssh'); }
   if(t.syslog.on){ any=true; var sy=srvIp(C,d,'syslog',t.syslog.server); P.push('logging enable'); if(t.syslog.ts) P.push('logging timestamp'); P.push('logging host '+(sy?zn(sy):'<NAMEIF>')+' '+(sy||'<SYSLOG_SERVER_IP>'),'logging trap '+(t.syslog.level||'informational')); if(!sy) C.warn('Syslog on '+d.name+': no server IP.',d.name); ver.push('show logging'); }
   if(t.ntp.mode==='client'){ any=true; var ns=String(t.ntp.server||'').trim()||null; if(!ns){ var r=C.roleIp('ntp'); if(r.length&&r[0].ip) ns=r[0].ip; }
+    if(ns&&ip2n(ns)===null&&/[a-z]/i.test(ns)) C.warn(d.name+': the NTP server "'+ns+'" is a name. On the firewall type the IP of its server (usually the edge router\'s inside address); leave the server box empty and the tool picks it.',d.name);
     if(!ns){ var ms=st.devices.filter(function(x){return x!==d&&x.cfg.t3&&x.cfg.t3.ntp.mode==='master';})[0]||st.devices.filter(function(x){ return x!==d&&x.cfg.t3&&x.cfg.t3.ntp.mode==='client'&&String(x.cfg.t3.ntp.server||'').trim()&&C.rt[x.id]&&C.rt[x.id].conn.some(function(c){ return c.seg.members.some(function(m){return m.d===d;}); }); })[0]; /* a neighbour that itself syncs upstream can serve us */ if(ms){ var fh=C.firstHops(ms.id,[d.id]); if(fh.length&&C.ip[fh[0].my.key]) ns=C.ip[fh[0].my.key].ip; } }
-    if(t.ntp.auth) P.push('ntp authentication-key 1 md5 '+S.ntpKey,'ntp trusted-key 1','ntp authenticate');
-    P.push('ntp server '+(ns||'<NTP_SERVER_IP>')+(t.ntp.auth?' key 1':'')+(ns?' source '+zn(ns):'')); if(!ns) C.warn('NTP on '+d.name+': no server IP.',d.name); ver.push('show ntp status'); }
+    if(t.ntp.auth) P.push('ntp authentication-key '+KID+' md5 '+S.ntpKey,'ntp trusted-key '+KID,'ntp authenticate');
+    P.push('ntp server '+(ns||'<NTP_SERVER_IP>')+(t.ntp.auth?' key '+KID:'')+(ns?' source '+zn(ns):'')); if(!ns) C.warn('NTP on '+d.name+': no server IP.',d.name); ver.push('show ntp status'); }
   if(t.ntp.mode==='master'||t.netflow.on||t.priv.on||t.view.on||t.vrf.on||t.login.block||t.login.failLog) C.warn(d.name+' is an ASA: NTP master, NetFlow, privilege levels, parser views, VRF and login block are not generated for it.',d.name);
   return {post:P,ver:ver,any:any||a.on||t.ssh.on}; }

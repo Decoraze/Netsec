@@ -1,0 +1,121 @@
+SCENARIO: d-q2
+TOOL: ict2217-topology-config-builder.html @ 8c62da0 (EtherChannel, final 30 Nov) (engine driven by node, not the page)
+
+STEPS (everything done in the builder, in order)
+  DEVICE router R2
+  DEVICE fw FW1
+  DEVICE pc PC-C
+  DEVICE isp ISP
+  CABLE R2 G0/0/0 - ISP NIC
+  CABLE FW1 E1/1 - R2 G0/0/1
+  CABLE FW1 E1/2 - PC-C NIC
+  QUESTION pasted. Builder ticked: FW1 → Slowloris defence | R2 → IP spoofing out to the Internet (ANTI-SPOOF)
+    hint: Internet access: NAT and routes are written automatically once an ISP is cabled to the edge device.
+    hint: Syslog / NTP / NetFlow / views / privilege / VRF mentioned: tick them under Topic 3 on the device.
+  TABLE ok  | R2   | G0/0/0    | 172.27.47.8(x - 1)+1/29 |  ->  R2 G0/0/0 = 172.27.47.8
+  TABLE ok  |      | G0/0/1    | Suitable IP |  ->  R2 G0/0/1: filled in automatically (suitable IP)
+  TABLE BAD | FW   | G0/1      | 192.168.2.101/30 |  ->  no device named "FW" on the canvas. Use the name shown on the canvas as the first word, or rename the device
+  TABLE BAD |      | G0/2      | Suitable IP |  ->  R2 G0/2: filled in automatically (suitable IP) — NOT USED: G0/2 has no cable on the canvas. Check the port name against your drawing
+  TABLE ok  | PC-C | -         | Actual IP address configured on PC-C 129.126.164.8(x - 1)+5/30 |  ->  PC-C = 129.126.164.8
+  BY HAND: Appendix A typed by hand (paper formula, x = 20): R2 G0/0/0 172.27.47.153/29, ISP 172.27.47.154, public block 129.126.164.152/29
+  BY HAND: grid R2 G0/0/0 = 172.27.47.153/29
+  BY HAND: grid FW1 E1/1 = 192.168.2.101/30
+  BY HAND: grid PC-C NIC = 129.126.164.157/30
+  BY HAND: R2: tick "No NAT" (PC-C carries a public address; Decided: translation none)
+  BY HAND: Names and secrets: NTP key = SUPERSECRET (given by the paper)
+  BY HAND: R2 Topic 3: NTP client, server 0.sg.pool.ntp.org (Decided: the Internet time source), authentication on
+  BY HAND: FW1 Topic 3: NTP client, server box left empty (the builder takes R2), authentication on
+  BY HAND: FW1: Slowloris per-client connection limit = 10 (Decided by the student)
+  BY HAND: PC-C: tick the Web server role (paper: "Web server running XAMPP at PC-C"; asked by the Checks tab)
+
+WARNINGS (the builder's Checks tab)
+  none
+
+===== FW1 (firewall)
+enable
+configure terminal
+hostname FW1
+clear configure nat
+interface Ethernet1/1
+ no switchport
+ nameif outside
+ security-level 0
+ ip address 192.168.2.101 255.255.255.252
+ no shutdown
+ exit
+interface Ethernet1/2
+ no switchport
+ nameif dmz
+ security-level 50
+ ip address 129.126.164.158 255.255.255.252
+ no shutdown
+ exit
+route outside 0.0.0.0 0.0.0.0 192.168.2.102
+access-list OUTSIDE-IN extended permit tcp any host 129.126.164.157 eq www
+access-group OUTSIDE-IN in interface outside
+access-list WEB-TRAFFIC extended permit tcp any host 129.126.164.157 eq www
+class-map WEB-CLASS
+ match access-list WEB-TRAFFIC
+ exit
+policy-map WEB-POLICY
+ class WEB-CLASS
+  set connection conn-max 100 per-client-max 10
+  exit
+ exit
+service-policy WEB-POLICY interface outside
+policy-map global_policy
+ class inspection_default
+  inspect icmp
+  exit
+ exit
+ntp authentication-key 1 md5 SUPERSECRET
+ntp trusted-key 1
+ntp authenticate
+ntp server 192.168.2.102 key 1 source outside
+end
+-- checks: show interface ip brief | show nameif | show route | show access-list | show conn | show service-policy interface outside | show ntp status
+
+===== R2 (edge router (ISP link, NAT))
+enable
+configure terminal
+hostname R2
+ip access-list extended ANTI-SPOOF
+ 10 permit ip 129.126.164.156 0.0.0.3 any
+ 20 permit ip 192.168.2.100 0.0.0.3 any
+ 100 deny ip any any log
+ exit
+interface GigabitEthernet0/0/0
+ ip address 172.27.47.153 255.255.255.248
+ no shutdown
+ exit
+interface GigabitEthernet0/0/1
+ ip address 192.168.2.102 255.255.255.252
+ ip access-group ANTI-SPOOF in
+ no shutdown
+ exit
+ip route 0.0.0.0 0.0.0.0 172.27.47.154
+ip route 129.126.164.156 255.255.255.252 192.168.2.101
+ntp authentication-key 1 md5 SUPERSECRET
+ntp trusted-key 1
+ntp authenticate
+ntp server 0.sg.pool.ntp.org key 1
+end
+-- checks: show ip interface brief | show access-lists | show ip route | show ntp status | show ntp associations
+
+===== TEST STEPS
+# 1. Cables (before anything else)
+  R2 :: show ip interface brief  => G0/0/0, G0/0/1: up / up
+  FW1 :: show interface ip brief  => E1/1, E1/2: up / up
+# 2. Every link, device to device
+  FW1 :: ping 192.168.2.102  => !!!!!  R2 G0/0/1
+  FW1 :: ping 129.126.164.157  => !!!!!  PC-C (works once that PC is set up)
+# 3. Internet (routed, no NAT)
+  R2 :: ping 172.27.47.154  => !!!!!  If it fails: the ISP cable goes in the first left-most ID port on the rack panel (ISP1, Lab 1.6 Appendix A).
+  A PC or server with a public address :: ping 8.8.8.8  => replies. With no NAT, only public addresses reach the Internet. Do not test with ping 8.8.8.8 from R2 source G0/0/1 or from the firewall: their link addresses are private, so those pings fail and that is normal.
+# 4. PCs (Wi-Fi OFF on every PC that is cabled to the rack)
+  PC-C :: ping 129.126.164.158 · ping 8.8.8.8  => Replies.
+  A PC outside the rack (campus Wi-Fi) :: browse to http://129.126.164.157  => the web page of PC-C
+  proof FW1 :: show service-policy interface outside  => WEB-POLICY: conn-max and per-client-max, with counters
+  proof FW1 :: show ntp status  => Clock is synchronized, with a stratum one higher than its server. show ntp associations: a * in front of the server. On the firewall the * can lag a few minutes behind the status line: it jumps its clock first (seen on rack 1D).
+  proof R2 :: show access-lists ANTI-SPOOF  => permits for the real inside subnets; the deny line counts spoofed packets
+  proof R2 :: show ntp status  => Clock is synchronized, with a stratum one higher than its server. show ntp associations: a * in front of the server. Allow 1 to 3 minutes after pasting.

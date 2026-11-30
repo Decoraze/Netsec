@@ -1,0 +1,177 @@
+SCENARIO: t1-macflood-stp
+TOOL: ict2217-topology-config-builder.html @ 8c62da0 (EtherChannel, final 30 Nov) (engine driven by node, not the page)
+
+STEPS (everything done in the builder, in order)
+  DEVICE router R1
+  DEVICE l3sw DSW1
+  DEVICE l2sw SW1
+  DEVICE l2sw SW2
+  DEVICE pc PC-A
+  DEVICE pc PC-B
+  DEVICE pc PC-C
+  DEVICE pc PC-D
+  CABLE R1 G0/0/1 - DSW1 G1/0/23
+  CABLE DSW1 G1/0/1 - SW1 G1/0/1
+  CABLE SW1 G1/0/12 - SW2 G1/0/24 (access)
+  CABLE SW2 G1/0/1 - PC-C NIC
+  CABLE SW2 G1/0/2 - PC-D NIC
+  CABLE SW1 G1/0/3 - PC-A NIC
+  CABLE SW1 G1/0/20 - PC-B NIC
+  RANGE SW1 G1/0/2-11 = VLAN 10
+  RANGE SW1 G1/0/13-24 = VLAN 20
+  RANGE SW1 G1/0/12 = VLAN 10
+  QUESTION pasted. Builder ticked: SW2: ports G1/0/2-11 = VLAN 10 | SW2: ports G1/0/13-24 = VLAN 20 | R1 = DHCP server | SW1 / VLAN 10 → MAC flooding | SW1 / VLAN 20 → MAC flooding | SW1 / VLAN 10 → MAC flooding | SW1 / VLAN 10 → STP / BPDU guard | SW1 / VLAN 20 → STP / BPDU guard | SW1 / VLAN 10 → STP / BPDU guard
+  TABLE ok  | R1               | G0/0/1    | 172.16.10.1 | /30         | -               | -       |  ->  R1 G0/0/1 = 172.16.10.1/30
+  TABLE ok  | DSW1             | G1/0/23   | 172.16.10.2 | /30         | -               | -       |  ->  DSW1 G1/0/23 = 172.16.10.2/30
+  TABLE ok  | PC-A, PC-C, PC-D | NIC       | DHCP        | /24         | 192.168.10.254  | 8.8.8.8 |  ->  PC-A: DHCP client (VLAN 10 on DHCP)
+  TABLE ok  | PC-B             | NIC       | DHCP        | /24         | 192.168.20.254  | 8.8.8.8 |  ->  PC-B: DHCP client (VLAN 20 on DHCP)
+  BY HAND: SW2: delete the two port ranges the paste added (G1/0/2-11, G1/0/13-24 are SW1 ports; SW2 is not configured)
+  BY HAND: SW1 G1/0/13-24 (VLAN 20): untick MAC flooding and STP / BPDU guard (the paper asks them on G1/0/2-12 and G1/0/2-11 only)
+  BY HAND: SW1 G1/0/12: untick STP / BPDU guard (item 2 is G1/0/2-11 only; SW2 sits on G1/0/12)
+  BY HAND: SW1 G1/0/12: untick MAC flooding (its "up to 4 MACs, drop and log, never shut" cannot be set per range; the switch-wide maximum 1 / shutdown would shut the port SW2 is on)
+  BY HAND: SW1 switch-wide: port-security maximum = 1, violation = shutdown (item 1, G1/0/2-11)
+  BY HAND: SW1: Auto-recover after (s) = 60 (the paste did not tick it)
+
+WARNINGS (the builder's Checks tab)
+  none
+
+===== SW1 (access switch)
+enable
+configure terminal
+hostname SW1
+spanning-tree mode rapid-pvst
+vlan 10
+ name VLAN10
+ exit
+vlan 20
+ name VLAN20
+ exit
+errdisable recovery cause psecure-violation
+errdisable recovery cause bpduguard
+errdisable recovery interval 60
+interface GigabitEthernet1/0/1
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20
+ no shutdown
+ exit
+interface GigabitEthernet1/0/12
+ switchport mode access
+ switchport access vlan 10
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/2 - 11
+ switchport mode access
+ switchport access vlan 10
+ spanning-tree portfast
+ spanning-tree bpduguard enable
+ switchport port-security
+ switchport port-security maximum 1
+ switchport port-security violation shutdown
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/13 - 24
+ switchport mode access
+ switchport access vlan 20
+ spanning-tree portfast
+ no shutdown
+ exit
+interface GigabitEthernet1/0/12
+ switchport mode access
+ switchport access vlan 10
+ spanning-tree portfast
+ no shutdown
+ exit
+end
+-- checks: show vlan brief | show interfaces trunk | show interfaces status err-disabled | show port-security interface GigabitEthernet1/0/2 | show spanning-tree interface GigabitEthernet1/0/2 detail | show spanning-tree vlan 10
+
+===== SW2 (L2 switch)
+enable
+configure terminal
+hostname SW2
+interface range GigabitEthernet1/0/1 - 2
+ switchport mode access
+ switchport access vlan 1
+ spanning-tree portfast
+ no shutdown
+ exit
+interface GigabitEthernet1/0/24
+ switchport mode access
+ switchport access vlan 1
+ no shutdown
+ exit
+end
+-- checks: 
+
+===== DSW1 (L3 distribution switch)
+enable
+configure terminal
+hostname DSW1
+ip routing
+vlan 10
+ name VLAN10
+ exit
+vlan 20
+ name VLAN20
+ exit
+interface GigabitEthernet1/0/23
+ no switchport
+ ip address 172.16.10.2 255.255.255.252
+ no shutdown
+ exit
+interface GigabitEthernet1/0/1
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20
+ no shutdown
+ exit
+interface Vlan10
+ ip address 192.168.10.254 255.255.255.0
+ ip helper-address 172.16.10.1
+ no shutdown
+ exit
+interface Vlan20
+ ip address 192.168.20.254 255.255.255.0
+ ip helper-address 172.16.10.1
+ no shutdown
+ exit
+end
+-- checks: show vlan brief | show ip interface brief | show interfaces trunk
+
+===== R1 (internal router, DHCP server)
+enable
+configure terminal
+hostname R1
+interface GigabitEthernet0/0/1
+ ip address 172.16.10.1 255.255.255.252
+ no shutdown
+ exit
+ip dhcp excluded-address 192.168.10.254
+ip dhcp pool VLAN10-POOL
+ network 192.168.10.0 255.255.255.0
+ default-router 192.168.10.254
+ dns-server 8.8.8.8
+ exit
+ip dhcp excluded-address 192.168.20.254
+ip dhcp pool VLAN20-POOL
+ network 192.168.20.0 255.255.255.0
+ default-router 192.168.20.254
+ dns-server 8.8.8.8
+ exit
+ip route 192.168.10.0 255.255.255.0 172.16.10.2
+ip route 192.168.20.0 255.255.255.0 172.16.10.2
+end
+-- checks: show ip interface brief | show ip dhcp binding | show ip dhcp pool | show ip route
+
+===== TEST STEPS
+# 1. Cables (before anything else)
+  R1 :: show ip interface brief  => G0/0/1: up / up
+  DSW1 :: show interfaces status | include connected  => G1/0/1, G1/0/23 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors.
+  SW1 :: show interfaces status | include connected  => G1/0/1, G1/0/3, G1/0/12, G1/0/20 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors. Check the Vlan column: G1/0/3 = VLAN 10 (PC-A), G1/0/20 = VLAN 20 (PC-B). A PC port still showing VLAN 1 means the paste lost lines: paste that switch's block again.
+  SW2 :: show interfaces status | include connected  => G1/0/1, G1/0/2, G1/0/24 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors.
+# 2. Every link, device to device
+  R1 :: ping 172.16.10.2  => !!!!!  DSW1 G1/0/23
+# 4. PCs (Wi-Fi OFF on every PC that is cabled to the rack)
+  PC on SW1 G1/0/2 (VLAN 10) :: ipconfig /release · ipconfig /renew · ping 192.168.10.254  => an address in 192.168.10.0/24, gateway 192.168.10.254. Replies.
+  PC on SW1 G1/0/13 (VLAN 20) :: ipconfig /release · ipconfig /renew · ping 192.168.20.254  => an address in 192.168.20.0/24, gateway 192.168.20.254. Replies.
+  proof SW1 :: show port-security interface GigabitEthernet1/0/2  => Port Security Enabled, maximum 1, violation shutdown
+  proof SW1 :: show spanning-tree interface GigabitEthernet1/0/2 detail  => Bpdu guard is enabled
+  proof SW1 :: show errdisable recovery  => the causes you use say Enabled; Timer interval: 60 seconds

@@ -1,0 +1,384 @@
+SCENARIO: v3-mix2-q3
+TOOL: ict2217-topology-config-builder.html @ fix2 working copy (engine driven by node, not the page)
+
+STEPS (everything done in the builder, in order)
+  RACK 1C, ISP2
+  DEVICE router R1
+  DEVICE l3sw DSW1
+  DEVICE l2sw SW1
+  DEVICE pc PC-A
+  DEVICE pc PC-B
+  CABLE R1 G0/0/1 - DSW1 G1/0/24
+  CABLE DSW1 G1/0/1 - SW1 G1/0/1
+  CABLE SW1 G1/0/3 - PC-A NIC
+  CABLE SW1 G1/0/20 - PC-B NIC
+  RANGE SW1 G1/0/2-12 = VLAN 30
+  RANGE SW1 G1/0/13-22 = VLAN 40
+  QUESTION pasted. Builder ticked: Rack 1C → Appendix A set | SW1: ports G1/0/2 - 12 = VLAN 30 (already set) | SW1: ports G1/0/13 - 22 = VLAN 40 (already set) | VLAN 30: DHCP keeps out first 10 | VLAN 40: DHCP keeps out first 10 | DSW1 = DHCP server | R1 = DHCP server | SW1: auto-recover after 30 s | SW1 / VLAN 30 → MAC flooding | SW1 / VLAN 40 → MAC flooding | SW1 / VLAN 40 → ARP poisoning (DAI)
+  TABLE ok  | R1 | G0/0/1 | 172.16.0.1 | 255.255.255.252 | - | - |  ->  R1 G0/0/1 = 172.16.0.1/30
+  TABLE ok  | DSW1 | G1/0/24 | Suitable IP | 255.255.255.252 | - | - |  ->  DSW1 G1/0/24: filled in automatically (suitable IP)
+  TABLE ok  | DSW1 | VLAN 30 | 192.168.30.1 | 255.255.255.0 | - | - |  ->  DSW1 VLAN 30 interface = 192.168.30.1/24 (the gateway of VLAN 30)
+  TABLE ok  | DSW1 | VLAN 40 | 192.168.40.129 | 255.255.255.128 | - | - |  ->  DSW1 VLAN 40 interface = 192.168.40.129/25 (the gateway of VLAN 40)
+  TABLE ok  | PC-A | NIC | DHCP | 255.255.255.0 | 192.168.30.1 | 8.8.8.8 |  ->  PC-A: DHCP client (VLAN 30 on DHCP)
+  TABLE ok  | PC-B | NIC | 192.168.40.200 | 255.255.255.128 | 192.168.40.129 | 8.8.8.8 |  ->  PC-B = 192.168.40.200/25. VLAN 40 set to static: no DHCP pool or relay for it. If other PCs in VLAN 40 use DHCP, set it back to DHCP in the grid
+  BY HAND: VLAN 40 {"mode":"dhcp"}
+  BY HAND: Tick "Routing by OSPF area 0" (Q1: OSPF area 0 between R1 and DSW1)
+  BY HAND: SW1 range G1/0/13-22 (VLAN 40): untick "MAC flooding" that the question paste ticked there (Q1: G1/0/2-12 only)
+  BY HAND: SW1: "Port-security max" = 2 (Q1 attack 1)
+  BY HAND: SW1: "Hosts with a static IP" add PC-B 192.168.40.200, MAC 3C52.82AA.40C8, VLAN 40, port G1/0/20 (Q1 part 3)
+  DEVICE router R2
+  DEVICE fw FW1
+  DEVICE pc PC-C
+  DEVICE isp ISP
+  CABLE R2 G0/0/0 - ISP NIC
+  CABLE R2 G0/0/1 - FW1 E1/1
+  CABLE FW1 E1/2 - PC-C NIC
+  QUESTION pasted. Builder ticked: Rack 1C → Appendix A set | PC-C = web server (reachable from outside) | Appendix A → ISP2 (second ID port) (already set) | Appendix A → ISP2 (second ID port) (already set) | Appendix A → ISP2 (second ID port) (already set) | FW1 → TCP SYN flood defence | FW1 → Ping sweep / port scan defence | R2 → SSH
+  TABLE BAD | R2 | G0/0/0 | Refer to Appendix A (ISP2) | Refer to Appendix A | - | - |  ->  R2 ISP2: filled in automatically (Appendix A) — NOT USED: ISP2 has no cable on the canvas. Check the port name against your drawing
+  TABLE ok  | R2 | G0/0/1 | 10.2.0.2 | 255.255.255.252 | - | - |  ->  R2 G0/0/1 = 10.2.0.2/30
+  TABLE ok  | FW1 | E1/1 | Suitable IP | 255.255.255.252 | - | - |  ->  FW1 E1/1: filled in automatically (suitable IP)
+  TABLE BAD | FW1 | E1/2 | First usable IP of the public block (Appendix A, ISP2) | 255.255.255.248 | - | - |  ->  FW1 ISP2: filled in automatically (Appendix A) — NOT USED: ISP2 has no cable on the canvas. Check the port name against your drawing
+  TABLE BAD | PC-C | NIC | Last usable IP of the public block (Appendix A, ISP2) | 255.255.255.248 | FW1 E1/2 | 8.8.8.8 |  ->  no switch has a port range for E1/2 yet. Right-click the switch, add the range, then press Apply again
+  BY HAND: grid FW1 E1/2 = 129.126.142.25/29
+  BY HAND: grid PC-C NIC = 129.126.142.30/29
+  BY HAND: R2: tick "No NAT" (Q2: no address translation in this question)
+  BY HAND: Names and secrets: username netadmin, password Rack1C@ssh, domain ict2217.lab (Q2)
+  BY HAND: R2 Topic 3 SSH: tick "Only this network may connect (MGMT-ONLY)" = 129.126.142.30/32 (PC-C only)
+  BY HAND: R2 Topic 3: tick "Block after repeated failures": 3 attempts within 60 s, block for 120 s
+  BY HAND: FW1: SYN flood "Max half-open" = 100, "Max half-open per client" = 10 (Q2 part 3)
+  TO UPDATE: earlier questions are now on the devices (baseline taken); only new lines are pasted from here
+  CABLE FW1 E1/8 - R1 G0/0/0
+  QUESTION pasted. Builder ticked: Rack 1C → Appendix A set | PC-C = web server (reachable from outside) (already set) | R2 → SSH (already set)
+  TABLE ok  | FW1 | E1/8 | 172.16.1.1 | 255.255.255.252 | - | - |  ->  FW1 E1/8 = 172.16.1.1/30
+  TABLE ok  | R1 | G0/0/0 | Suitable IP | 255.255.255.252 | - | - |  ->  R1 G0/0/0: filled in automatically (suitable IP)
+  BY HAND: R2: untick "No NAT" and tick "PAT on the ISP interface address" (requirement 1: the VLANs are translated to the address of R2 G0/0/0)
+  BY HAND: DSW1: add ACL VLAN40-NO-WEB (extended): deny tcp 192.168.40.128/25 to 129.126.142.30 eq 80, then permit ip any any; applied on Vlan40, in (requirement 2, part 3: DSW1, VLAN 40 interface, packets coming in from the PCs)
+
+WARNINGS (the builder's Checks tab)
+  [-] More than one device is ticked as DHCP server. R1 is used.
+  [R2] R2: inside addresses are in the public block (FW1 129.126.142.25, PC-C 129.126.142.30). Those subnets are left out of NAT-INSIDE and the pool, and are routed as they are. Tick "No NAT" only if the paper says "without the use of NAT".
+  [R2] R2: PAT on the ISP interface address is accepted, but on the SSNL racks the ISP only carries the public block to the Internet (seen on rack 1D, 30 Nov). Inside hosts then reach the ISP but not 8.8.8.8. Use it only if the paper asks for it; otherwise leave it unticked so the public pool is used.
+
+===== SW1 (access switch)
+enable
+configure terminal
+hostname SW1
+vlan 30
+ name VLAN30
+ exit
+vlan 40
+ name VLAN40
+ exit
+ip dhcp snooping
+ip dhcp snooping vlan 40
+no ip dhcp snooping information option
+ip arp inspection vlan 40
+arp access-list STATIC-HOSTS
+ permit ip host 192.168.40.200 mac host 3C52.82AA.40C8
+ exit
+ip arp inspection filter STATIC-HOSTS vlan 40
+errdisable recovery cause psecure-violation
+errdisable recovery interval 30
+interface GigabitEthernet1/0/1
+ switchport mode trunk
+ switchport trunk allowed vlan 30,40
+ ip dhcp snooping trust
+ ip arp inspection trust
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/2 - 12
+ switchport mode access
+ switchport access vlan 30
+ spanning-tree portfast
+ switchport port-security
+ switchport port-security maximum 2
+ switchport port-security violation shutdown
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/13 - 22
+ switchport mode access
+ switchport access vlan 40
+ spanning-tree portfast
+ no shutdown
+ exit
+end
+-- checks: show vlan brief | show interfaces trunk | show ip dhcp snooping | show ip dhcp snooping binding | show ip arp inspection vlan 40 | show interfaces status err-disabled | show port-security interface GigabitEthernet1/0/2
+
+===== DSW1 (L3 distribution switch)
+enable
+configure terminal
+hostname DSW1
+ip routing
+vlan 30
+ name VLAN30
+ exit
+vlan 40
+ name VLAN40
+ exit
+interface GigabitEthernet1/0/24
+ no switchport
+ ip address 172.16.0.2 255.255.255.252
+ no shutdown
+ exit
+interface GigabitEthernet1/0/1
+ switchport mode trunk
+ switchport trunk allowed vlan 30,40
+ no shutdown
+ exit
+interface Vlan30
+ ip address 192.168.30.1 255.255.255.0
+ ip helper-address 172.16.0.1
+ no shutdown
+ exit
+interface Vlan40
+ ip address 192.168.40.129 255.255.255.128
+ ip helper-address 172.16.0.1
+ no shutdown
+ exit
+router ospf 1
+ network 192.168.30.0 0.0.0.255 area 0
+ network 192.168.40.128 0.0.0.127 area 0
+ network 172.16.0.0 0.0.0.3 area 0
+ passive-interface Vlan30
+ passive-interface Vlan40
+ exit
+ip access-list extended VLAN40-NO-WEB
+ deny tcp 192.168.40.128 0.0.0.127 host 129.126.142.30 eq 80
+ permit ip any any
+ exit
+interface Vlan40
+ ip access-group VLAN40-NO-WEB in
+ exit
+end
+-- checks: show vlan brief | show ip interface brief | show interfaces trunk | show ip ospf neighbor | show ip route ospf | show access-lists
+
+===== R1 (internal router, DHCP server)
+enable
+configure terminal
+hostname R1
+interface GigabitEthernet0/0/0
+ ip address 172.16.1.2 255.255.255.252
+ no shutdown
+ exit
+interface GigabitEthernet0/0/1
+ ip address 172.16.0.1 255.255.255.252
+ no shutdown
+ exit
+ip dhcp excluded-address 192.168.30.1 192.168.30.10
+ip dhcp pool VLAN30-POOL
+ network 192.168.30.0 255.255.255.0
+ default-router 192.168.30.1
+ dns-server 8.8.8.8
+ exit
+ip dhcp excluded-address 192.168.40.129 192.168.40.138
+ip dhcp excluded-address 192.168.40.200
+ip dhcp pool VLAN40-POOL
+ network 192.168.40.128 255.255.255.128
+ default-router 192.168.40.129
+ dns-server 8.8.8.8
+ exit
+router ospf 1
+ network 172.16.0.0 0.0.0.3 area 0
+ network 172.16.1.0 0.0.0.3 area 0
+ passive-interface GigabitEthernet0/0/0
+ default-information originate
+ exit
+ip route 0.0.0.0 0.0.0.0 172.16.1.1
+end
+-- checks: show ip interface brief | show ip dhcp binding | show ip dhcp pool | show ip ospf neighbor | show ip route ospf | show ip route
+
+===== FW1 (firewall)
+enable
+configure terminal
+hostname FW1
+interface Vlan1
+ no nameif
+ no security-level
+ no ip address
+ exit
+clear configure nat
+interface Ethernet1/1
+ no switchport
+ nameif outside
+ security-level 0
+ ip address 10.2.0.1 255.255.255.252
+ no shutdown
+ exit
+interface Ethernet1/2
+ no switchport
+ nameif dmz
+ security-level 50
+ ip address 129.126.142.25 255.255.255.248
+ no shutdown
+ exit
+interface Ethernet1/8
+ no switchport
+ nameif inside
+ security-level 100
+ ip address 172.16.1.1 255.255.255.252
+ no shutdown
+ exit
+route outside 0.0.0.0 0.0.0.0 10.2.0.2
+route inside 172.16.0.0 255.255.255.252 172.16.1.2
+route inside 192.168.30.0 255.255.255.0 172.16.1.2
+route inside 192.168.40.128 255.255.255.128 172.16.1.2
+access-list OUTSIDE-IN extended permit tcp any host 129.126.142.30 eq www
+access-group OUTSIDE-IN in interface outside
+icmp deny any outside
+access-list WEB-TRAFFIC extended permit tcp any host 129.126.142.30 eq www
+class-map WEB-CLASS
+ match access-list WEB-TRAFFIC
+ exit
+policy-map WEB-POLICY
+ class WEB-CLASS
+  set connection embryonic-conn-max 100 per-client-embryonic-max 10
+  exit
+ exit
+service-policy WEB-POLICY interface outside
+policy-map global_policy
+ class inspection_default
+  inspect icmp
+  exit
+ exit
+end
+-- checks: show interface ip brief | show nameif | show route | show access-list | show conn | show service-policy interface outside
+
+===== R2 (edge router (ISP link, NAT))
+enable
+configure terminal
+hostname R2
+ip access-list standard MGMT-ONLY
+ permit 129.126.142.30 0.0.0.0
+ exit
+interface GigabitEthernet0/0/0
+ ip address 172.17.10.13 255.255.255.252
+ ip nat outside
+ no shutdown
+ exit
+interface GigabitEthernet0/0/1
+ ip address 10.2.0.2 255.255.255.252
+ ip nat inside
+ no shutdown
+ exit
+ip access-list standard NAT-INSIDE
+ permit 172.16.0.0 0.0.0.3
+ permit 10.2.0.0 0.0.0.3
+ permit 172.16.1.0 0.0.0.3
+ permit 192.168.30.0 0.0.0.255
+ permit 192.168.40.128 0.0.0.127
+ exit
+ip nat inside source list NAT-INSIDE interface GigabitEthernet0/0/0 overload
+router ospf 1
+ network 10.2.0.0 0.0.0.3 area 0
+ passive-interface GigabitEthernet0/0/1
+ default-information originate
+ exit
+ip route 0.0.0.0 0.0.0.0 172.17.10.14
+ip route 129.126.142.24 255.255.255.248 10.2.0.1
+ip route 172.16.0.0 255.255.255.252 10.2.0.1
+ip route 172.16.1.0 255.255.255.252 10.2.0.1
+ip route 192.168.30.0 255.255.255.0 10.2.0.1
+ip route 192.168.40.128 255.255.255.128 10.2.0.1
+username netadmin privilege 15 secret Rack1C@ssh
+ip domain name ict2217.lab
+crypto key generate rsa modulus 2048
+ip ssh version 2
+login block-for 120 attempts 3 within 60
+line vty 0 15
+ login local
+ transport input ssh
+ access-class MGMT-ONLY in
+ exit
+end
+-- checks: show ip interface brief | show ip nat translations | show ip ospf neighbor | show ip route ospf | show ip route | show login | show ip ssh
+
+##### TO UPDATE (only the new or changed lines the student pastes on top of the earlier questions; "Show only the new lines" ticked)
+
+===== UPDATE DSW1
+ip access-list extended VLAN40-NO-WEB
+ deny tcp 192.168.40.128 0.0.0.127 host 129.126.142.30 eq 80
+ permit ip any any
+ exit
+interface Vlan40
+ ip access-group VLAN40-NO-WEB in
+ exit
+
+===== UPDATE R1
+interface GigabitEthernet0/0/0
+ ip address 172.16.1.2 255.255.255.252
+ no shutdown
+ exit
+router ospf 1
+ network 172.16.1.0 0.0.0.3 area 0
+ passive-interface GigabitEthernet0/0/0
+ default-information originate
+ exit
+ip route 0.0.0.0 0.0.0.0 172.16.1.1
+
+===== UPDATE FW1
+interface Vlan1
+ no nameif
+ no security-level
+ no ip address
+ exit
+interface Ethernet1/8
+ no switchport
+ nameif inside
+ security-level 100
+ ip address 172.16.1.1 255.255.255.252
+ no shutdown
+ exit
+route inside 172.16.0.0 255.255.255.252 172.16.1.2
+route inside 192.168.30.0 255.255.255.0 172.16.1.2
+route inside 192.168.40.128 255.255.255.128 172.16.1.2
+
+===== UPDATE R2
+interface GigabitEthernet0/0/0
+ ip nat outside
+ exit
+interface GigabitEthernet0/0/1
+ ip nat inside
+ exit
+ip access-list standard NAT-INSIDE
+ permit 172.16.0.0 0.0.0.3
+ permit 10.2.0.0 0.0.0.3
+ permit 172.16.1.0 0.0.0.3
+ permit 192.168.30.0 0.0.0.255
+ permit 192.168.40.128 0.0.0.127
+ exit
+ip nat inside source list NAT-INSIDE interface GigabitEthernet0/0/0 overload
+ip route 172.16.0.0 255.255.255.252 10.2.0.1
+ip route 172.16.1.0 255.255.255.252 10.2.0.1
+ip route 192.168.30.0 255.255.255.0 10.2.0.1
+ip route 192.168.40.128 255.255.255.128 10.2.0.1
+
+===== TEST STEPS
+# 1. Cables (before anything else)
+  R1 :: show ip interface brief  => G0/0/0, G0/0/1: up / up
+  DSW1 :: show interfaces status | include connected  => G1/0/1, G1/0/24 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors.
+  SW1 :: show interfaces status | include connected  => G1/0/1, G1/0/3, G1/0/20 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors. Check the Vlan column: G1/0/3 = VLAN 30 (PC-A), G1/0/20 = VLAN 40 (PC-B). A PC port still showing VLAN 1 means the paste lost lines: paste that switch's block again.
+  R2 :: show ip interface brief  => G0/0/0, G0/0/1: up / up
+  FW1 :: show interface ip brief  => E1/1, E1/2, E1/8: up / up
+# 2. Every link, device to device
+  R1 :: ping 172.16.0.2  => !!!!!  DSW1 G1/0/24
+  FW1 :: ping 10.2.0.2  => .....  fails, and that is normal: the ping sweep defence (icmp deny any outside) also drops pings to and from the firewall's outside port. Check this link with show arp instead: an entry for the other end means the link works.
+  FW1 :: ping 129.126.142.30  => !!!!!  PC-C (works once that PC is set up)
+  FW1 :: ping 172.16.1.2  => !!!!!  R1 G0/0/0
+# 3. Internet through NAT
+  R2 :: ping 172.17.10.14  => !!!!!  If it fails: the ISP cable goes in the second ID port on the rack panel (ISP2, Lab 1.6 Appendix A).
+  R2 :: ping 8.8.8.8 source GigabitEthernet0/0/1  => .....  with PAT on the ISP interface this fails on the SSNL racks (the ISP only carries the public block to the Internet). Ping the ISP 172.17.10.14 instead: that must reply.
+  R1 :: ping 8.8.8.8  => .....  with PAT on the ISP interface this fails on the SSNL racks (the ISP only carries the public block to the Internet). Ping the ISP 172.17.10.14 instead: that must reply.
+  FW1 :: ping 8.8.8.8  => .....  with PAT on the ISP interface this fails on the SSNL racks (the ISP only carries the public block to the Internet). Ping the ISP 172.17.10.14 instead: that must reply.
+  R2 :: show ip nat translations  => inside addresses shown as 172.17.10.13 (PAT on the ISP interface); the web server as its static address
+# 4. PCs (Wi-Fi OFF on every PC that is cabled to the rack)
+  PC on SW1 G1/0/2 (VLAN 30) :: ipconfig /release · ipconfig /renew · ping 192.168.30.1 · ping 8.8.8.8  => an address in 192.168.30.0/24, gateway 192.168.30.1. Replies. (ping 8.8.8.8 fails on the SSNL racks with PAT on the ISP interface; ping the ISP instead.)
+  PC on SW1 G1/0/13 (VLAN 40) :: ipconfig /release · ipconfig /renew · ping 192.168.40.129 · ping 8.8.8.8  => an address in 192.168.40.128/25, gateway 192.168.40.129. Replies. (ping 8.8.8.8 fails on the SSNL racks with PAT on the ISP interface; ping the ISP instead.)
+  PC-B :: ping 192.168.40.129 · ping 8.8.8.8  => Replies.
+  PC-C :: ping 129.126.142.25 · ping 8.8.8.8  => Replies.
+  PC on SW1 G1/0/2 (VLAN 30) :: ping 192.168.40.200  => Replies from PC-B in VLAN 40: routing between the VLANs works. If only this fails, turn off the Windows firewall on PC-B.
+  A PC outside the rack (campus Wi-Fi) :: browse to http://129.126.142.30  => the web page of PC-C
+  proof SW1 :: show port-security interface GigabitEthernet1/0/2  => Port Security Enabled, maximum 2, violation shutdown
+  proof SW1 :: show ip arp inspection vlan 40  => Configuration Enabled, Operation Active. During an attack: show ip arp inspection statistics shows drops
+  proof SW1 :: show errdisable recovery  => the causes you use say Enabled; Timer interval: 30 seconds
+  proof FW1 :: show service-policy interface outside  => WEB-POLICY: embryonic-conn-max and per-client-embryonic-max, with counters
+  proof FW1 :: show access-list  => only www to the web server is permitted from outside; everything else hits the implicit deny

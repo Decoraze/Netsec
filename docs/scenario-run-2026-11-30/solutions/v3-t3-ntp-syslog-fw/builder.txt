@@ -1,0 +1,139 @@
+SCENARIO: v3-t3-ntp-syslog-fw
+TOOL: ict2217-topology-config-builder.html @ 8c62da0 (EtherChannel, final 30 Nov) (engine driven by node, not the page)
+
+STEPS (everything done in the builder, in order)
+  RACK 1C, ISP1
+  DEVICE router R2
+  DEVICE fw FW1
+  DEVICE pc PC-S
+  DEVICE pc PC-B
+  DEVICE isp ISP
+  CABLE R2 G0/0/0 - ISP NIC
+  CABLE R2 G0/0/1 - FW1 E1/1
+  CABLE FW1 E1/2 - PC-S NIC
+  CABLE FW1 E1/3 - PC-B NIC
+  QUESTION pasted. Builder ticked: PC-B = web server (reachable from outside)
+    hint: Appendix A with no rack named: rack 1C is used. Change it in step 3 if needed.
+    hint: Internet access: NAT and routes are written automatically once an ISP is cabled to the edge device.
+    hint: Syslog / NTP / NetFlow / views / privilege / VRF mentioned: tick them under Topic 3 on the device.
+  TABLE ok  | R2 | G0/0/0 | Refer to Appendix A | Refer to Appendix A | - | - |  ->  R2 G0/0/0: filled in automatically (Appendix A)
+  TABLE ok  | R2 | G0/0/1 | Suitable IP | 255.255.255.252 | - | - |  ->  R2 G0/0/1: filled in automatically (suitable IP)
+  TABLE ok  | FW1 | E1/1 | 10.1.40.1 | 255.255.255.252 | - | - |  ->  FW1 E1/1 = 10.1.40.1/30
+  TABLE ok  | FW1 | E1/2 | Suitable IP | 255.255.255.0 | - | - |  ->  FW1 E1/2: filled in automatically (suitable IP)
+  TABLE ok  | FW1 | E1/3 | Suitable IP | 255.255.255.248 | - | - |  ->  FW1 E1/3: filled in automatically (suitable IP)
+  TABLE ok  | PC-S | NIC | 172.16.60.10 | 255.255.255.0 | Suitable IP | - |  ->  PC-S = 172.16.60.10/24
+  TABLE ok  | PC-B | NIC | 172.16.50.2 | 255.255.255.248 | Suitable IP | 8.8.8.8 |  ->  PC-B = 172.16.50.2/29
+  BY HAND: Appendix A typed by hand so the web server gets the FIRST usable public address (part 3: 203.149.210.25)
+  BY HAND: PC-S: tick the role "Syslog server" (part 1: PC-S is the log server, Tftpd64)
+  BY HAND: Names and secrets: NTP key text Clock-K3y-1C (requirement 2)
+  BY HAND: R2 Topic 3 NTP: "an NTP client", NTP server IP 216.239.35.0 (the preferred one; one server box), keep "Authenticated (key 1)" so R2 holds the key (requirement 1; part 3: R2 holds the key and trusts it)
+  BY HAND: FW1 Topic 3 NTP: "an NTP client", server left on auto (R2), keep "Authenticated (key 1)" (requirement 2)
+  BY HAND: R2 Topic 3 Syslog: on, level "4 warnings", server auto (PC-S), source interface G0/0/1, tick "Timestamps on log messages" (requirement 4; part 3: log source 10.1.40.2)
+  BY HAND: Appendix A boxes: NAT pool 203.149.210.26 to 203.149.210.30 (warning: the web server address .25 was inside the pool .25-.29)
+  BY HAND: FW1 Zones: E1/2 nameif "inside", level 100 (part 3; ticking the Syslog role had made it "pcs", level 50)
+
+WARNINGS (the builder's Checks tab)
+  [R2] R2: the NTP server 216.239.35.0 is on the Internet. Check it answers: ping 216.239.35.0 source GigabitEthernet0/0/1, then show ntp associations. ntp authenticate is left out on purpose: with it, R2 refuses a server that does not have your key, and then nothing behind it syncs. Say so if the examiner asks.
+
+===== FW1 (firewall)
+enable
+configure terminal
+hostname FW1
+interface Vlan1
+ no nameif
+ no security-level
+ no ip address
+ exit
+clear configure nat
+interface Ethernet1/1
+ no switchport
+ nameif outside
+ security-level 0
+ ip address 10.1.40.1 255.255.255.252
+ no shutdown
+ exit
+interface Ethernet1/2
+ no switchport
+ nameif inside
+ security-level 100
+ ip address 172.16.60.1 255.255.255.0
+ no shutdown
+ exit
+interface Ethernet1/3
+ no switchport
+ nameif dmz
+ security-level 50
+ ip address 172.16.50.1 255.255.255.248
+ no shutdown
+ exit
+route outside 0.0.0.0 0.0.0.0 10.1.40.2
+access-list OUTSIDE-IN extended permit tcp any host 172.16.50.2 eq www
+access-list OUTSIDE-IN extended permit udp host 10.1.40.2 host 172.16.60.10 eq syslog
+access-group OUTSIDE-IN in interface outside
+policy-map global_policy
+ class inspection_default
+  inspect icmp
+  exit
+ exit
+ntp authentication-key 1 md5 Clock-K3y-1C
+ntp trusted-key 1
+ntp authenticate
+ntp server 10.1.40.2 key 1 source outside
+end
+-- checks: show interface ip brief | show nameif | show route | show access-list | show conn | show ntp status
+
+===== R2 (edge router (ISP link, NAT))
+enable
+configure terminal
+hostname R2
+interface GigabitEthernet0/0/0
+ ip address 172.17.9.13 255.255.255.252
+ ip nat outside
+ no shutdown
+ exit
+interface GigabitEthernet0/0/1
+ ip address 10.1.40.2 255.255.255.252
+ ip nat inside
+ no shutdown
+ exit
+ip access-list standard NAT-INSIDE
+ permit 172.16.60.0 0.0.0.255
+ permit 172.16.50.0 0.0.0.7
+ permit 10.1.40.0 0.0.0.3
+ exit
+ip nat pool PUBLIC 203.149.210.26 203.149.210.30 netmask 255.255.255.248
+ip nat inside source list NAT-INSIDE pool PUBLIC overload
+ip nat inside source static 172.16.50.2 203.149.210.25
+ip route 0.0.0.0 0.0.0.0 172.17.9.14
+ip route 172.16.60.0 255.255.255.0 10.1.40.1
+ip route 172.16.50.0 255.255.255.248 10.1.40.1
+service timestamps log datetime msec
+logging host 172.16.60.10
+logging trap warnings
+logging source-interface GigabitEthernet0/0/1
+ntp authentication-key 1 md5 Clock-K3y-1C
+ntp trusted-key 1
+ntp source GigabitEthernet0/0/1
+ntp server 216.239.35.0
+end
+-- checks: show ip interface brief | show ip nat translations | show ip route | show logging | show ntp status | show ntp associations
+
+===== TEST STEPS
+# 1. Cables (before anything else)
+  R2 :: show ip interface brief  => G0/0/0, G0/0/1: up / up
+  FW1 :: show interface ip brief  => E1/1, E1/2, E1/3: up / up
+# 2. Every link, device to device
+  FW1 :: ping 10.1.40.2  => !!!!!  R2 G0/0/1
+  FW1 :: ping 172.16.60.10  => !!!!!  PC-S (works once that PC is set up)
+  FW1 :: ping 172.16.50.2  => !!!!!  PC-B (works once that PC is set up)
+# 3. Internet through NAT
+  R2 :: ping 172.17.9.14  => !!!!!  If it fails: the ISP cable goes in the first left-most ID port on the rack panel (ISP1, Lab 1.6 Appendix A).
+  R2 :: ping 8.8.8.8 source GigabitEthernet0/0/1  => !!!!!  A plain "ping 8.8.8.8" typed on R2 fails and that is normal: it leaves with the ISP-link address, which NAT does not translate.
+  FW1 :: ping 8.8.8.8  => !!!!!
+  R2 :: show ip nat translations  => inside addresses shown as 203.149.210.26 to 203.149.210.30; the web server always as 203.149.210.25
+# 4. PCs (Wi-Fi OFF on every PC that is cabled to the rack)
+  PC-B :: ping 172.16.50.1 · ping 8.8.8.8  => Replies.
+  PC-S :: ping 172.16.60.1 · ping 8.8.8.8  => Replies.
+  A PC outside the rack (campus Wi-Fi) :: browse to http://203.149.210.25  => the web page of PC-B
+  proof FW1 :: show ntp status  => Clock is synchronized, with a stratum one higher than its server. show ntp associations: a * in front of the server. On the firewall the * can lag a few minutes behind the status line: it jumps its clock first (seen on rack 1D).
+  proof R2 :: show ntp status  => Clock is synchronized, with a stratum one higher than its server. show ntp associations: a * in front of the server. Allow 1 to 3 minutes after pasting.

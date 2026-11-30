@@ -1,0 +1,129 @@
+SCENARIO: v3-t1-portsec-sticky-fixed-modes
+TOOL: ict2217-topology-config-builder.html @ 8c62da0 (EtherChannel, final 30 Nov) (engine driven by node, not the page)
+
+STEPS (everything done in the builder, in order)
+  DEVICE router R1
+  DEVICE l2sw SW1
+  DEVICE pc PC-A
+  DEVICE pc PC-B
+  DEVICE server SRV1
+  CABLE R1 G0/0/1 - SW1 G1/0/24 (trunk)
+  CABLE SW1 G1/0/1 - PC-A NIC
+  CABLE SW1 G1/0/9 - PC-B NIC
+  CABLE SW1 G1/0/20 - SRV1 NIC
+  RANGE SW1 G1/0/1-8 = VLAN 10
+  RANGE SW1 G1/0/9-12 = VLAN 10
+  RANGE SW1 G1/0/13-19 = VLAN 20
+  RANGE SW1 G1/0/20 = VLAN 20
+  QUESTION pasted. Builder ticked: Rack 1C → Appendix A set | SW1: ports G1/0/1-12 = VLAN 10 | SW1: ports G1/0/13 - 19 = VLAN 20 (already set) | SW1 / VLAN 10 → MAC flooding | SW1 / VLAN 10 → MAC flooding | SW1 / VLAN 20 → MAC flooding | SW1 / VLAN 20 → MAC flooding | SW1 / VLAN 10 → MAC flooding
+  TABLE ok  | R1 | G0/0/1.10 | 192.168.10.1 | 255.255.255.0 | - | - |  ->  R1 G0/0/1.10 = 192.168.10.1/24: subinterface for VLAN 10 (router-on-a-stick), and the gateway of VLAN 10
+  TABLE ok  | R1 | G0/0/1.20 | 192.168.20.1 | 255.255.255.0 | - | - |  ->  R1 G0/0/1.20 = 192.168.20.1/24: subinterface for VLAN 20 (router-on-a-stick), and the gateway of VLAN 20
+  TABLE ok  | PC-A | NIC | DHCP | DHCP | DHCP | 8.8.8.8 |  ->  PC-A: DHCP client (VLAN 10 on DHCP)
+  TABLE ok  | PC-B | NIC | DHCP | DHCP | DHCP | 8.8.8.8 |  ->  PC-B: DHCP client (VLAN 10 on DHCP)
+  TABLE ok  | SRV1 | NIC | 192.168.20.10 | 255.255.255.0 | 192.168.20.1 | 8.8.8.8 |  ->  SRV1 = 192.168.20.10/24
+  BY HAND: SW1: delete the extra range G1/0/1-12 the question paste added (it overlaps my G1/0/1-8 and G1/0/9-12 groups, which need different settings)
+  BY HAND: SW1: untick MAC flooding on G1/0/13-19 (spare ports: "leave them as plain VLAN 20 ports")
+  BY HAND: R1: tick "DHCP server" (paper: R1 functions as DHCP server for VLAN 10; the paste did not tick it)
+  BY HAND: VLAN 10 {"gw":"192.168.10.1","prefix":"24","dns":"8.8.8.8","mode":"dhcp"}
+  BY HAND: VLAN 20 {"mode":"static"}
+  BY HAND: SW1: port security maximum 2, violation shutdown, sticky (item 1, staff desks; the page has one setting per switch)
+  BY HAND: SW1: Auto-recover after (s) = 60 (item 1; the paste did not catch "recovers by itself after 60 seconds")
+
+WARNINGS (the builder's Checks tab)
+  none
+
+===== SW1 (access switch)
+enable
+configure terminal
+hostname SW1
+vlan 10
+ name VLAN10
+ exit
+vlan 20
+ name VLAN20
+ exit
+errdisable recovery cause psecure-violation
+errdisable recovery interval 60
+interface GigabitEthernet1/0/24
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/1 - 8
+ switchport mode access
+ switchport access vlan 10
+ spanning-tree portfast
+ switchport port-security
+ switchport port-security maximum 2
+ switchport port-security violation shutdown
+ switchport port-security mac-address sticky
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/9 - 12
+ switchport mode access
+ switchport access vlan 10
+ spanning-tree portfast
+ switchport port-security
+ switchport port-security maximum 2
+ switchport port-security violation shutdown
+ switchport port-security mac-address sticky
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/13 - 19
+ switchport mode access
+ switchport access vlan 20
+ spanning-tree portfast
+ no shutdown
+ exit
+interface GigabitEthernet1/0/20
+ switchport mode access
+ switchport access vlan 20
+ spanning-tree portfast
+ switchport port-security
+ switchport port-security maximum 2
+ switchport port-security violation shutdown
+ switchport port-security mac-address sticky
+ no shutdown
+ exit
+end
+-- checks: show vlan brief | show interfaces trunk | show interfaces status err-disabled | show port-security interface GigabitEthernet1/0/1 | show port-security interface GigabitEthernet1/0/9 | show port-security interface GigabitEthernet1/0/20
+
+===== R1 (internal router, DHCP server)
+enable
+configure terminal
+hostname R1
+interface GigabitEthernet0/0/1
+ no ip address
+ no shutdown
+ exit
+interface GigabitEthernet0/0/1.10
+ encapsulation dot1Q 10
+ ip address 192.168.10.1 255.255.255.0
+ no shutdown
+ exit
+interface GigabitEthernet0/0/1.20
+ encapsulation dot1Q 20
+ ip address 192.168.20.1 255.255.255.0
+ no shutdown
+ exit
+ip dhcp excluded-address 192.168.10.1
+ip dhcp pool VLAN10-POOL
+ network 192.168.10.0 255.255.255.0
+ default-router 192.168.10.1
+ dns-server 8.8.8.8
+ exit
+end
+-- checks: show ip interface brief | show ip dhcp binding | show ip dhcp pool
+
+===== TEST STEPS
+# 1. Cables (before anything else)
+  R1 :: show ip interface brief  => G0/0/1: up / up
+  SW1 :: show interfaces status | include connected  => G1/0/1, G1/0/9, G1/0/20, G1/0/24 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors. Check the Vlan column: G1/0/1 = VLAN 10 (PC-A), G1/0/9 = VLAN 10 (PC-B), G1/0/20 = VLAN 20 (SRV1). A PC port still showing VLAN 1 means the paste lost lines: paste that switch's block again.
+# 4. PCs (Wi-Fi OFF on every PC that is cabled to the rack)
+  PC on SW1 G1/0/1 (VLAN 10) :: ipconfig /release · ipconfig /renew · ping 192.168.10.1  => an address in 192.168.10.0/24, gateway 192.168.10.1. Replies.
+  PC on SW1 G1/0/13 (VLAN 20) :: ping 192.168.20.1  => Replies.
+  SRV1 :: ping 192.168.20.1  => Replies.
+  proof SW1 :: show port-security interface GigabitEthernet1/0/1  => Port Security Enabled, maximum 2, violation shutdown
+  proof SW1 :: show port-security interface GigabitEthernet1/0/9  => Port Security Enabled, maximum 2, violation shutdown
+  proof SW1 :: show port-security interface GigabitEthernet1/0/20  => Port Security Enabled, maximum 2, violation shutdown
+  proof SW1 :: show errdisable recovery  => the causes you use say Enabled; Timer interval: 60 seconds

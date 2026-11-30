@@ -1,0 +1,219 @@
+SCENARIO: v3-mix1-q1
+TOOL: ict2217-topology-config-builder.html @ 8c62da0 (EtherChannel, final 30 Nov) (engine driven by node, not the page)
+
+STEPS (everything done in the builder, in order)
+  DEVICE router R1
+  DEVICE l3sw DSW1
+  DEVICE l3sw DSW2
+  DEVICE l2sw SW1
+  DEVICE pc PC-A
+  DEVICE pc PC-B
+  CABLE R1 G0/0/0 - DSW1 G1/0/1
+  CABLE R1 G0/0/1 - DSW2 G1/0/1
+  CABLE DSW1 G1/0/23 - DSW2 G1/0/23
+  CABLE DSW1 G1/0/24 - SW1 G1/0/23
+  CABLE DSW2 G1/0/24 - SW1 G1/0/24
+  CABLE SW1 G1/0/2 - PC-A NIC
+  CABLE SW1 G1/0/15 - PC-B NIC
+  RANGE SW1 G1/0/1-10 = VLAN 10
+  RANGE SW1 G1/0/11-20 = VLAN 20
+  QUESTION pasted. Builder ticked: Rack 1C → Appendix A set | DSW2: ports G1/0/1-10 = VLAN 10 | DSW2: ports G1/0/11-20 = VLAN 20 | R1 = DHCP server | SW1 / VLAN 10 → DHCP starvation | SW1 / VLAN 20 → IP + MAC spoofing
+    hint: Redundancy: the tool ticks it by itself when two L3 switches share the VLANs or the switches form a loop.
+  TABLE ok  | R1 | G0/0/0 | 10.0.1.1 | 255.255.255.252 | - | - |  ->  R1 G0/0/0 = 10.0.1.1/30
+  TABLE ok  | R1 | G0/0/1 | 10.0.2.1 | 255.255.255.252 | - | - |  ->  R1 G0/0/1 = 10.0.2.1/30
+  TABLE ok  | DSW1 | G1/0/1 | Suitable IP | 255.255.255.252 | - | - |  ->  DSW1 G1/0/1: filled in automatically (suitable IP)
+  TABLE ok  | DSW2 | G1/0/1 | Suitable IP | 255.255.255.252 | - | - |  ->  VLAN 10 on DSW2: DHCP /30
+  TABLE ok  | PC-A | NIC | DHCP | 255.255.255.0 | 192.168.10.254 | 8.8.8.8 |  ->  PC-A: DHCP client (VLAN 10 on DHCP)
+  TABLE ok  | PC-B | NIC | 192.168.20.50 | 255.255.255.0 | 192.168.20.254 | 8.8.8.8 |  ->  PC-B = 192.168.20.50/24. VLAN 20 set to static: no DHCP pool or relay for it. If other PCs in VLAN 20 use DHCP, set it back to DHCP in the grid
+  BY HAND: DSW2: delete the port ranges G1/0/1-10 (VLAN 10) and G1/0/11-20 (VLAN 20) that the question paste added there (the paper puts them on SW1)
+  BY HAND: VLAN 20 {"mode":"dhcp"}
+  BY HAND: SW1: "Auto-recover after (s)" = 60 (part 1, attack 1: "recover automatically after 60 seconds")
+  BY HAND: SW1: "DHCP rate limit" = 3 (part 3: more than 3 DHCP packets per second)
+  BY HAND: SW1: port-security "Violation" = restrict (part 1, attack 2: drop and log, the port stays up)
+  BY HAND: SW1: "Hosts with a static IP" add PC-B 192.168.20.50, MAC 3C52.82AA.2050, VLAN 20, port G1/0/15 (part 3; PC-B must keep working)
+
+WARNINGS (the builder's Checks tab)
+  none
+
+===== SW1 (access switch)
+enable
+configure terminal
+hostname SW1
+spanning-tree mode rapid-pvst
+vlan 10
+ name VLAN10
+ exit
+vlan 20
+ name VLAN20
+ exit
+ip dhcp snooping
+ip dhcp snooping vlan 10,20
+no ip dhcp snooping information option
+ip source binding 3C52.82AA.2050 vlan 20 192.168.20.50 interface GigabitEthernet1/0/15
+errdisable recovery cause psecure-violation
+errdisable recovery cause dhcp-rate-limit
+errdisable recovery interval 60
+interface range GigabitEthernet1/0/23 - 24
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20
+ ip dhcp snooping trust
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/1 - 10
+ switchport mode access
+ switchport access vlan 10
+ spanning-tree portfast
+ ip dhcp snooping limit rate 3
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/11 - 20
+ switchport mode access
+ switchport access vlan 20
+ spanning-tree portfast
+ switchport port-security
+ ip verify source mac-check
+ no shutdown
+ exit
+end
+-- checks: show vlan brief | show interfaces trunk | show ip dhcp snooping | show ip dhcp snooping binding | show interfaces status err-disabled | show ip verify source | show port-security interface GigabitEthernet1/0/11 | show spanning-tree vlan 10
+
+===== DSW1 (L3 distribution switch)
+enable
+configure terminal
+hostname DSW1
+ip routing
+spanning-tree mode rapid-pvst
+vlan 10
+ name VLAN10
+ exit
+vlan 20
+ name VLAN20
+ exit
+spanning-tree vlan 10,20 root primary
+interface GigabitEthernet1/0/1
+ no switchport
+ ip address 10.0.1.2 255.255.255.252
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/23 - 24
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20
+ no shutdown
+ exit
+interface Vlan10
+ ip address 192.168.10.252 255.255.255.0
+ ip helper-address 10.0.1.1
+ standby 10 ip 192.168.10.254
+ standby 10 priority 110
+ standby 10 preempt
+ no shutdown
+ exit
+interface Vlan20
+ ip address 192.168.20.252 255.255.255.0
+ ip helper-address 10.0.1.1
+ standby 20 ip 192.168.20.254
+ standby 20 priority 110
+ standby 20 preempt
+ no shutdown
+ exit
+ip route 10.0.2.0 255.255.255.252 192.168.10.253
+ip route 10.0.2.0 255.255.255.252 10.0.1.1
+end
+-- checks: show vlan brief | show ip interface brief | show interfaces trunk | show ip route | show spanning-tree vlan 10 | show standby brief
+
+===== DSW2 (L3 distribution switch)
+enable
+configure terminal
+hostname DSW2
+ip routing
+spanning-tree mode rapid-pvst
+vlan 10
+ name VLAN10
+ exit
+vlan 20
+ name VLAN20
+ exit
+spanning-tree vlan 10,20 root secondary
+interface GigabitEthernet1/0/1
+ no switchport
+ ip address 10.0.2.2 255.255.255.252
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/23 - 24
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20
+ no shutdown
+ exit
+interface Vlan10
+ ip address 192.168.10.253 255.255.255.0
+ ip helper-address 10.0.2.1
+ standby 10 ip 192.168.10.254
+ standby 10 preempt
+ no shutdown
+ exit
+interface Vlan20
+ ip address 192.168.20.253 255.255.255.0
+ ip helper-address 10.0.2.1
+ standby 20 ip 192.168.20.254
+ standby 20 preempt
+ no shutdown
+ exit
+ip route 10.0.1.0 255.255.255.252 192.168.10.252
+ip route 10.0.1.0 255.255.255.252 10.0.2.1
+end
+-- checks: show vlan brief | show ip interface brief | show interfaces trunk | show ip route | show spanning-tree vlan 10 | show standby brief
+
+===== R1 (internal router, DHCP server)
+enable
+configure terminal
+hostname R1
+interface GigabitEthernet0/0/0
+ ip address 10.0.1.1 255.255.255.252
+ no shutdown
+ exit
+interface GigabitEthernet0/0/1
+ ip address 10.0.2.1 255.255.255.252
+ no shutdown
+ exit
+ip dhcp excluded-address 192.168.10.252 192.168.10.254
+ip dhcp pool VLAN10-POOL
+ network 192.168.10.0 255.255.255.0
+ default-router 192.168.10.254
+ dns-server 8.8.8.8
+ exit
+ip dhcp excluded-address 192.168.20.50
+ip dhcp excluded-address 192.168.20.252 192.168.20.254
+ip dhcp pool VLAN20-POOL
+ network 192.168.20.0 255.255.255.0
+ default-router 192.168.20.254
+ dns-server 8.8.8.8
+ exit
+ip route 192.168.10.0 255.255.255.0 10.0.1.2
+ip route 192.168.10.0 255.255.255.0 10.0.2.2
+ip route 192.168.20.0 255.255.255.0 10.0.1.2
+ip route 192.168.20.0 255.255.255.0 10.0.2.2
+end
+-- checks: show ip interface brief | show ip dhcp binding | show ip dhcp pool | show ip route
+
+===== TEST STEPS
+# 1. Cables (before anything else)
+  R1 :: show ip interface brief  => G0/0/0, G0/0/1: up / up
+  DSW1 :: show interfaces status | include connected  => G1/0/1, G1/0/23, G1/0/24 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors.
+  DSW2 :: show interfaces status | include connected  => G1/0/1, G1/0/23, G1/0/24 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors.
+  SW1 :: show interfaces status | include connected  => G1/0/2, G1/0/15, G1/0/23, G1/0/24 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors. Check the Vlan column: G1/0/2 = VLAN 10 (PC-A), G1/0/15 = VLAN 20 (PC-B). A PC port still showing VLAN 1 means the paste lost lines: paste that switch's block again.
+# 2. Every link, device to device
+  R1 :: ping 10.0.1.2  => !!!!!  DSW1 G1/0/1
+  R1 :: ping 10.0.2.2  => !!!!!  DSW2 G1/0/1
+  DSW1 :: show standby brief  => every group says Active on one L3 switch and Standby on the other. None says Init.
+  DSW2 :: show standby brief  => every group says Active on one L3 switch and Standby on the other. None says Init.
+# 4. PCs (Wi-Fi OFF on every PC that is cabled to the rack)
+  PC on SW1 G1/0/1 (VLAN 10) :: ipconfig /release · ipconfig /renew · ping 192.168.10.254  => an address in 192.168.10.0/24, gateway 192.168.10.254. Replies.
+  PC on SW1 G1/0/11 (VLAN 20) :: ipconfig /release · ipconfig /renew · ping 192.168.20.254  => an address in 192.168.20.0/24, gateway 192.168.20.254. Replies.
+  PC-B :: ping 192.168.20.254  => Replies.
+# 5. One L3 switch down (pull its cables, do not power it off)
+  DSW1 down :: Unplug at DSW1: G1/0/1, G1/0/23, G1/0/24. Wait 15 seconds. PC: ipconfig /release · ipconfig /renew · ping 10.0.2.1. On DSW2: show standby brief  => The PC still gets an address and pings. DSW2 says Active for every group. Plug the cables back and wait 30 seconds before the next test.
+  DSW2 down :: Unplug at DSW2: G1/0/1, G1/0/23, G1/0/24. Wait 15 seconds. PC: ipconfig /release · ipconfig /renew · ping 10.0.1.1. On DSW1: show standby brief  => The PC still gets an address and pings. DSW1 says Active for every group. Plug the cables back and wait 30 seconds before the next test.
+  proof SW1 :: show ip dhcp snooping  => snooping on VLAN 10; rate limit 3 on G1/0/1-10; uplinks trusted
+  proof SW1 :: show ip verify source  => filter type ip-mac on G1/0/11-20, with the PC's leased address
+  proof SW1 :: show port-security interface GigabitEthernet1/0/11  => Port Security Enabled
+  proof SW1 :: show errdisable recovery  => the causes you use say Enabled; Timer interval: 60 seconds

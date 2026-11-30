@@ -1,0 +1,99 @@
+SCENARIO: b-q2
+TOOL: ict2217-topology-config-builder.html @ fix2 working copy (engine driven by node, not the page)
+
+STEPS (everything done in the builder, in order)
+  RACK 7E, ISP1
+  DEVICE router R2
+  DEVICE fw FW1
+  DEVICE pc PC-B
+  DEVICE isp ISP
+  CABLE R2 G0/0/0 - ISP NIC
+  CABLE FW1 E1/1 - R2 G0/1/1
+  CABLE FW1 E1/3 - PC-B NIC
+  QUESTION pasted. Builder ticked: PC-B = web server (reachable from outside) | FW1 → Ping sweep / port scan defence
+    hint: Appendix A with no rack named: rack 7E is used. Change it in step 3 if needed.
+    hint: Internet access: NAT and routes are written automatically once an ISP is cabled to the edge device.
+  TABLE ok  | R2   | G0/0/0    | Refer Appendix A  |  ->  R2 G0/0/0: filled in automatically (Appendix A)
+  TABLE ok  |      | G0/1/1    | Suitable IP       |  ->  R2 G0/1/1: filled in automatically (suitable IP)
+  TABLE ok  | FW1  | E1/1      | 192.168.40.101/30 |  ->  FW1 E1/1 = 192.168.40.101/30
+  TABLE ok  |      | E1/3      | Suitable IP       |  ->  FW1 E1/3: filled in automatically (suitable IP)
+  TABLE ok  | PC-B | -         | 192.168.50.202/29 |  ->  PC-B = 192.168.50.202/29
+  BY HAND: Appendix A typed by hand (older rack table, rack 7E): R2 G0/0/0 172.17.9.245/30, ISP 172.17.9.246, public block 203.149.211.232/29, web server static 203.149.211.233 (first usable)
+  BY HAND: Appendix A box: NAT pool start typed as 203.149.211.234 so the pool no longer holds the web server address .233 (fix asked by the Checks tab)
+
+WARNINGS (the builder's Checks tab)
+  [R2] R2 G0/1/1 is cabled. On the SSNL lab routers G0/1/1 is the lab management port: move this cable to G0/0/1 on the canvas (and on the rack) unless the examiner says otherwise.
+
+===== FW1 (firewall)
+enable
+configure terminal
+hostname FW1
+clear configure nat
+interface Ethernet1/1
+ no switchport
+ nameif outside
+ security-level 0
+ ip address 192.168.40.101 255.255.255.252
+ no shutdown
+ exit
+interface Ethernet1/3
+ no switchport
+ nameif dmz
+ security-level 50
+ ip address 192.168.50.201 255.255.255.248
+ no shutdown
+ exit
+route outside 0.0.0.0 0.0.0.0 192.168.40.102
+access-list OUTSIDE-IN extended permit tcp any host 192.168.50.202 eq www
+access-group OUTSIDE-IN in interface outside
+icmp deny any outside
+policy-map global_policy
+ class inspection_default
+  inspect icmp
+  exit
+ exit
+end
+-- checks: show interface ip brief | show nameif | show route | show access-list | show conn
+
+===== R2 (edge router (ISP link, NAT))
+enable
+configure terminal
+hostname R2
+interface GigabitEthernet0/0/0
+ ip address 172.17.9.245 255.255.255.252
+ ip nat outside
+ no shutdown
+ exit
+interface GigabitEthernet0/1/1
+ ip address 192.168.40.102 255.255.255.252
+ ip nat inside
+ no shutdown
+ exit
+ip access-list standard NAT-INSIDE
+ permit 192.168.50.200 0.0.0.7
+ permit 192.168.40.100 0.0.0.3
+ exit
+ip nat pool PUBLIC 203.149.211.234 203.149.211.237 netmask 255.255.255.248
+ip nat inside source list NAT-INSIDE pool PUBLIC overload
+ip nat inside source static 192.168.50.202 203.149.211.233
+ip route 0.0.0.0 0.0.0.0 172.17.9.246
+ip route 192.168.50.200 255.255.255.248 192.168.40.101
+end
+-- checks: show ip interface brief | show ip nat translations | show ip route
+
+===== TEST STEPS
+# 1. Cables (before anything else)
+  R2 :: show ip interface brief  => G0/0/0, G0/1/1: up / up
+  FW1 :: show interface ip brief  => E1/1, E1/3: up / up
+# 2. Every link, device to device
+  FW1 :: ping 192.168.40.102  => .....  fails, and that is normal: the ping sweep defence (icmp deny any outside) also drops pings to and from the firewall's outside port. Check this link with show arp instead: an entry for the other end means the link works.
+  FW1 :: ping 192.168.50.202  => !!!!!  PC-B (works once that PC is set up)
+# 3. Internet through NAT
+  R2 :: ping 172.17.9.246  => !!!!!  If it fails: the ISP cable goes in the first left-most ID port on the rack panel (ISP1, Lab 1.6 Appendix A).
+  R2 :: ping 8.8.8.8 source GigabitEthernet0/1/1  => !!!!!  A plain "ping 8.8.8.8" typed on R2 fails and that is normal: it leaves with the ISP-link address, which NAT does not translate.
+  FW1 :: ping 8.8.8.8  => .....  fails, and that is normal with the ping sweep defence on this firewall (icmp deny any outside drops the replies to its own pings). Test the Internet from a PC instead.
+  R2 :: show ip nat translations  => inside addresses shown as 203.149.211.234 to 203.149.211.237; the web server always as 203.149.211.233
+# 4. PCs (Wi-Fi OFF on every PC that is cabled to the rack)
+  PC-B :: ping 192.168.50.201 · ping 8.8.8.8  => Replies.
+  A PC outside the rack (campus Wi-Fi) :: browse to http://203.149.211.233  => the web page of PC-B
+  proof FW1 :: show access-list  => only www to the web server is permitted from outside; everything else hits the implicit deny

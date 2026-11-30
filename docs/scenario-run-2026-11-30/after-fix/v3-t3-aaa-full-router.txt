@@ -1,0 +1,203 @@
+SCENARIO: v3-t3-aaa-full-router
+TOOL: ict2217-topology-config-builder.html @ fix2 working copy (engine driven by node, not the page)
+
+STEPS (everything done in the builder, in order)
+  DEVICE router R1
+  DEVICE l3sw DSW1
+  DEVICE l2sw SW1
+  DEVICE pc PC-A
+  DEVICE pc PC-B
+  DEVICE pc PC-T
+  DEVICE pc PC-R
+  CABLE R1 G0/0/1 - DSW1 G1/0/24
+  CABLE DSW1 G1/0/1 - SW1 G1/0/1
+  CABLE SW1 G1/0/2 - PC-A NIC
+  CABLE SW1 G1/0/10 - PC-B NIC
+  CABLE SW1 G1/0/18 - PC-T NIC
+  CABLE SW1 G1/0/19 - PC-R NIC
+  RANGE SW1 G1/0/2-9 = VLAN 10
+  RANGE SW1 G1/0/10-17 = VLAN 20
+  RANGE SW1 G1/0/18-23 = VLAN 60
+  QUESTION pasted. Builder ticked: SW1: ports G1/0/2 - 9 = VLAN 10 (already set) | SW1: ports G1/0/10 - 17 = VLAN 20 (already set) | SW1: ports G1/0/18 - 23 = VLAN 60 (already set) | R1 = DHCP server | SW1 → TACACS+, console + vty | R1 → TACACS+ then RADIUS, console + vty | R1 → SSH
+    hint: TACACS mentioned: tick AAA on the device by hand.
+    hint: Syslog / NTP / NetFlow / views / privilege / VRF mentioned: tick them under Topic 3 on the device.
+  TABLE ok  | R1 | G0/0/1 | 192.168.0.1 | 255.255.255.252 | - | - |  ->  R1 G0/0/1 = 192.168.0.1/30
+  TABLE ok  | DSW1 | G1/0/24 | Suitable IP | 255.255.255.252 | - | - |  ->  DSW1 G1/0/24: filled in automatically (suitable IP)
+  TABLE ok  | DSW1 | VLAN 10 | 192.168.10.1 | 255.255.255.0 | - | - |  ->  DSW1 VLAN 10 interface = 192.168.10.1/24 (the gateway of VLAN 10)
+  TABLE ok  | DSW1 | VLAN 20 | 192.168.20.1 | 255.255.255.0 | - | - |  ->  DSW1 VLAN 20 interface = 192.168.20.1/24 (the gateway of VLAN 20)
+  TABLE ok  | DSW1 | VLAN 60 | 192.168.60.1 | 255.255.255.0 | - | - |  ->  DSW1 VLAN 60 interface = 192.168.60.1/24 (the gateway of VLAN 60)
+  TABLE ok  | PC-A | NIC | DHCP | 255.255.255.0 | 192.168.10.1 | 8.8.8.8 |  ->  PC-A: DHCP client (VLAN 10 on DHCP)
+  TABLE ok  | PC-B | NIC | DHCP | 255.255.255.0 | 192.168.20.1 | 8.8.8.8 |  ->  PC-B: DHCP client (VLAN 20 on DHCP)
+  TABLE ok  | PC-T | NIC | 192.168.60.11 | 255.255.255.0 | 192.168.60.1 | - |  ->  PC-T = 192.168.60.11/24. VLAN 60 set to static: no DHCP pool or relay for it. If other PCs in VLAN 60 use DHCP, set it back to DHCP in the grid
+  TABLE ok  | PC-R | NIC | 192.168.60.12 | 255.255.255.0 | 192.168.60.1 | - |  ->  PC-R = 192.168.60.12/24. VLAN 60 set to static: no DHCP pool or relay for it. If other PCs in VLAN 60 use DHCP, set it back to DHCP in the grid
+  BY HAND: DSW1: remove the two port ranges the question paste put there (G1/0/2-9 and G1/0/10-17 belong to SW1, part 1 says "on access switch SW1")
+  BY HAND: SW1 Topic 3: untick "AAA on this device" (the question paste ticked it; part 1 puts AAA on R1 only)
+  BY HAND: VLAN 10 {"gw":"192.168.10.1","prefix":"24"}
+  BY HAND: VLAN 20 {"gw":"192.168.20.1","prefix":"24"}
+  BY HAND: VLAN 60 {"gw":"192.168.60.1","prefix":"24"}
+  BY HAND: PC-T: tick the role "TACACS+ server"; PC-R: tick the role "RADIUS server" (part 1: PC-T runs TACACS.net, PC-R runs freeRADIUS)
+  BY HAND: Names and secrets: domain name campus.lab, TACACS+ key Tplus-K3y-1C, RADIUS key Rad-K3y-1C, local user ADMIN / Adm1n-Pa55 (level 15 user of requirement 3)
+  BY HAND: R1 Topic 3: SSH on (requirement 1)
+  BY HAND: R1 Topic 3 AAA: press "TACACS+ -> RADIUS -> local" (console + vty), keep "Fall back to the local user" (requirement 2)
+  BY HAND: R1 Topic 3 AAA: tick "Authorization: EXEC sessions" (requirement 4)
+  BY HAND: R1 Topic 3 AAA: tick "Accounting: record sessions" (TACACS+ then RADIUS) and "Accounting: every level-15 command (TACACS+)" (requirement 5)
+  BY HAND: R1 Topic 3 Privilege level: user SUPPORT, level 5, password Supp0rt-Pa55, command "ping", enable secret for level 5 = Lvl5-Pa55 (requirement 3)
+  BY HAND: DSW1 Custom ACL: extended VLAN10-NO-AAA, "deny ip 192.168.10.0/24 192.168.60.0/24" then "permit ip any any", applied to Vlan10 in (requirement 7, part 3: on DSW1 for packets coming in from VLAN 10)
+  BY HAND: Grid VLAN 60: select "Static" (part 3: pools for VLAN 10 and VLAN 20 only; ticking the server roles had turned VLAN 60 back to DHCP)
+
+WARNINGS (the builder's Checks tab)
+  [-] Assumed values still in the configs (enable secret). Change them in "Names and secrets" if the paper gives its own.
+
+===== SW1 (access switch)
+enable
+configure terminal
+hostname SW1
+vlan 10
+ name VLAN10
+ exit
+vlan 20
+ name VLAN20
+ exit
+vlan 60
+ name VLAN60
+ exit
+interface GigabitEthernet1/0/1
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20,60
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/2 - 9
+ switchport mode access
+ switchport access vlan 10
+ spanning-tree portfast
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/10 - 17
+ switchport mode access
+ switchport access vlan 20
+ spanning-tree portfast
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/18 - 23
+ switchport mode access
+ switchport access vlan 60
+ spanning-tree portfast
+ no shutdown
+ exit
+end
+-- checks: show vlan brief | show interfaces trunk
+
+===== DSW1 (L3 distribution switch)
+enable
+configure terminal
+hostname DSW1
+ip routing
+vlan 10
+ name VLAN10
+ exit
+vlan 20
+ name VLAN20
+ exit
+vlan 60
+ name VLAN60
+ exit
+interface GigabitEthernet1/0/24
+ no switchport
+ ip address 192.168.0.2 255.255.255.252
+ no shutdown
+ exit
+interface GigabitEthernet1/0/1
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20,60
+ no shutdown
+ exit
+interface Vlan10
+ ip address 192.168.10.1 255.255.255.0
+ ip helper-address 192.168.0.1
+ no shutdown
+ exit
+interface Vlan20
+ ip address 192.168.20.1 255.255.255.0
+ ip helper-address 192.168.0.1
+ no shutdown
+ exit
+interface Vlan60
+ ip address 192.168.60.1 255.255.255.0
+ no shutdown
+ exit
+ip access-list extended VLAN10-NO-AAA
+ deny ip 192.168.10.0 0.0.0.255 192.168.60.0 0.0.0.255
+ permit ip any any
+ exit
+interface Vlan10
+ ip access-group VLAN10-NO-AAA in
+ exit
+end
+-- checks: show vlan brief | show ip interface brief | show interfaces trunk | show access-lists
+
+===== R1 (internal router, DHCP server)
+enable
+configure terminal
+hostname R1
+interface GigabitEthernet0/0/1
+ ip address 192.168.0.1 255.255.255.252
+ no shutdown
+ exit
+ip dhcp excluded-address 192.168.10.1
+ip dhcp pool VLAN10-POOL
+ network 192.168.10.0 255.255.255.0
+ default-router 192.168.10.1
+ dns-server 8.8.8.8
+ exit
+ip dhcp excluded-address 192.168.20.1
+ip dhcp pool VLAN20-POOL
+ network 192.168.20.0 255.255.255.0
+ default-router 192.168.20.1
+ dns-server 8.8.8.8
+ exit
+ip route 192.168.10.0 255.255.255.0 192.168.0.2
+ip route 192.168.20.0 255.255.255.0 192.168.0.2
+ip route 192.168.60.0 255.255.255.0 192.168.0.2
+username ADMIN privilege 15 secret Adm1n-Pa55
+enable secret Cisco123
+ip domain name campus.lab
+crypto key generate rsa modulus 2048
+ip ssh version 2
+aaa new-model
+tacacs server TAC-SRV
+ address ipv4 192.168.60.11
+ key Tplus-K3y-1C
+ exit
+radius server RAD-SRV
+ address ipv4 192.168.60.12 auth-port 1812 acct-port 1813
+ key Rad-K3y-1C
+ exit
+aaa authentication login default group tacacs+ group radius local
+aaa authorization exec default group tacacs+ group radius local
+aaa accounting exec default start-stop group tacacs+ group radius
+aaa accounting commands 15 default stop-only group tacacs+
+username SUPPORT privilege 5 secret Supp0rt-Pa55
+privilege exec level 5 ping
+enable secret level 5 Lvl5-Pa55
+line vty 0 15
+ transport input ssh
+ exit
+end
+-- checks: show ip interface brief | show ip dhcp binding | show ip dhcp pool | show ip route | show aaa servers | test aaa group tacacs+ <server user> <password> new-code | test aaa group radius <server user> <password> new-code | exit the console, then log in again with a server user | show privilege | show ip ssh
+
+===== TEST STEPS
+# 1. Cables (before anything else)
+  R1 :: show ip interface brief  => G0/0/1: up / up
+  DSW1 :: show interfaces status | include connected  => G1/0/1, G1/0/24 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors.
+  SW1 :: show interfaces status | include connected  => G1/0/1, G1/0/2, G1/0/10, G1/0/18, G1/0/19 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors. Check the Vlan column: G1/0/2 = VLAN 10 (PC-A), G1/0/10 = VLAN 20 (PC-B), G1/0/18 = VLAN 60 (PC-T), G1/0/19 = VLAN 60 (PC-R). A PC port still showing VLAN 1 means the paste lost lines: paste that switch's block again.
+# 2. Every link, device to device
+  R1 :: ping 192.168.0.2  => !!!!!  DSW1 G1/0/24
+# 4. PCs (Wi-Fi OFF on every PC that is cabled to the rack)
+  PC on SW1 G1/0/2 (VLAN 10) :: ipconfig /release · ipconfig /renew · ping 192.168.10.1  => an address in 192.168.10.0/24, gateway 192.168.10.1. Replies.
+  PC on SW1 G1/0/10 (VLAN 20) :: ipconfig /release · ipconfig /renew · ping 192.168.20.1  => an address in 192.168.20.0/24, gateway 192.168.20.1. Replies.
+  PC on SW1 G1/0/18 (VLAN 60) :: ping 192.168.60.1  => Replies.
+  PC-R :: ping 192.168.60.1  => Replies.
+  PC-T :: ping 192.168.60.1  => Replies.
+  PC on SW1 G1/0/2 (VLAN 10) :: ping 192.168.60.12  => Replies from PC-R in VLAN 60: routing between the VLANs works. If only this fails, turn off the Windows firewall on PC-R.
+  PC on SW1 G1/0/2 (VLAN 10) :: ping 192.168.60.11  => Replies from PC-T in VLAN 60: routing between the VLANs works. If only this fails, turn off the Windows firewall on PC-T.
+  proof R1 :: test aaa group tacacs+ <server user> <password> new-code  => User successfully authenticated. Then log out and log in on the console with the server user

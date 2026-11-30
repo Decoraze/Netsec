@@ -1,0 +1,113 @@
+SCENARIO: v3-t1-reject-native-vlan-in-use
+TOOL: ict2217-topology-config-builder.html @ 8c62da0 (EtherChannel, final 30 Nov) (engine driven by node, not the page)
+
+STEPS (everything done in the builder, in order)
+  DEVICE l3sw DSW1
+  DEVICE l2sw SW1
+  DEVICE pc PC-A
+  DEVICE pc PC-B
+  CABLE DSW1 G1/0/24 - SW1 G1/0/24
+  CABLE SW1 G1/0/1 - PC-A NIC
+  CABLE SW1 G1/0/11 - PC-B NIC
+  RANGE SW1 G1/0/1-10 = VLAN 10
+  RANGE SW1 G1/0/11-20 = VLAN 20
+  QUESTION pasted. Builder ticked: Rack 1C → Appendix A set | SW1: ports G1/0/1 - 10 = VLAN 10 (already set) | SW1: ports G1/0/11 - 20 = VLAN 20 (already set) | SW1 → Double tagging (native VLAN 999 on all trunks)
+  TABLE BAD | DSW1 | VLAN 10 | 10.1.10.1 | 255.255.255.0 | - | - |  ->  no interface name found in this line
+  TABLE BAD | DSW1 | VLAN 20 | 10.1.20.1 | 255.255.255.0 | - | - |  ->  no interface name found in this line
+  TABLE ok  | PC-A | NIC | DHCP | DHCP | 10.1.10.1 | 8.8.8.8 |  ->  PC-A: DHCP client (VLAN 10 on DHCP)
+  TABLE ok  | PC-B | NIC | DHCP | DHCP | 10.1.20.1 | 8.8.8.8 |  ->  PC-B: DHCP client (VLAN 20 on DHCP)
+  BY HAND: VLAN 10 {"prefix":"24"}
+  BY HAND: VLAN 20 {"prefix":"24"}
+  BY HAND: DSW1: tick "DHCP server" (paper: DSW1 is the DHCP server for both VLANs; warning "No DHCP server")
+  BY HAND: SW1: native VLAN for the double tagging defence = 20 (the paper: "use VLAN 20"; the paste used 999) -- typed as printed
+
+WARNINGS (the builder's Checks tab)
+  none
+
+===== SW1 (access switch)
+enable
+configure terminal
+hostname SW1
+vlan 10
+ name VLAN10
+ exit
+vlan 20
+ name VLAN20
+ exit
+vlan 20
+ name NATIVE-UNUSED
+ exit
+vlan dot1q tag native
+interface GigabitEthernet1/0/24
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20,20
+ switchport trunk native vlan 20
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/1 - 10
+ switchport mode access
+ switchport access vlan 10
+ spanning-tree portfast
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/11 - 20
+ switchport mode access
+ switchport access vlan 20
+ spanning-tree portfast
+ no shutdown
+ exit
+end
+-- checks: show vlan brief | show interfaces trunk
+
+===== DSW1 (L3 distribution switch)
+enable
+configure terminal
+hostname DSW1
+ip routing
+vlan 10
+ name VLAN10
+ exit
+vlan 20
+ name VLAN20
+ exit
+vlan 20
+ name NATIVE-UNUSED
+ exit
+vlan dot1q tag native
+interface GigabitEthernet1/0/24
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20,20
+ switchport trunk native vlan 20
+ no shutdown
+ exit
+interface Vlan10
+ ip address 10.1.10.1 255.255.255.0
+ no shutdown
+ exit
+interface Vlan20
+ ip address 10.1.20.1 255.255.255.0
+ no shutdown
+ exit
+ip dhcp excluded-address 10.1.10.1
+ip dhcp pool VLAN10-POOL
+ network 10.1.10.0 255.255.255.0
+ default-router 10.1.10.1
+ dns-server 8.8.8.8
+ exit
+ip dhcp excluded-address 10.1.20.1
+ip dhcp pool VLAN20-POOL
+ network 10.1.20.0 255.255.255.0
+ default-router 10.1.20.1
+ dns-server 8.8.8.8
+ exit
+end
+-- checks: show vlan brief | show ip interface brief | show interfaces trunk | show ip dhcp binding | show ip dhcp pool
+
+===== TEST STEPS
+# 1. Cables (before anything else)
+  DSW1 :: show interfaces status | include connected  => G1/0/24 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors.
+  SW1 :: show interfaces status | include connected  => G1/0/1, G1/0/11, G1/0/24 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors. Check the Vlan column: G1/0/1 = VLAN 10 (PC-A), G1/0/11 = VLAN 20 (PC-B). A PC port still showing VLAN 1 means the paste lost lines: paste that switch's block again.
+# 4. PCs (Wi-Fi OFF on every PC that is cabled to the rack)
+  PC on SW1 G1/0/1 (VLAN 10) :: ipconfig /release · ipconfig /renew · ping 10.1.10.1  => an address in 10.1.10.0/24, gateway 10.1.10.1. Replies.
+  PC on SW1 G1/0/11 (VLAN 20) :: ipconfig /release · ipconfig /renew · ping 10.1.20.1  => an address in 10.1.20.0/24, gateway 10.1.20.1. Replies.
+  proof SW1 :: show interfaces trunk  => Native vlan 20 on every trunk, and that VLAN has no PC ports

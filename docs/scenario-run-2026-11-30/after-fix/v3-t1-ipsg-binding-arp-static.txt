@@ -1,0 +1,207 @@
+SCENARIO: v3-t1-ipsg-binding-arp-static
+TOOL: ict2217-topology-config-builder.html @ fix2 working copy (engine driven by node, not the page)
+
+STEPS (everything done in the builder, in order)
+  DEVICE router R1
+  DEVICE l3sw DSW1
+  DEVICE l2sw SW1
+  DEVICE l2sw SW2
+  DEVICE pc PC-A
+  DEVICE pc PC-B
+  DEVICE server SRV1
+  CABLE R1 G0/0/0 - DSW1 G1/0/23
+  CABLE DSW1 G1/0/1 - SW1 G1/0/24
+  CABLE DSW1 G1/0/2 - SW2 G1/0/24
+  CABLE SW1 G1/0/1 - PC-A NIC
+  CABLE SW1 G1/0/20 - PC-B NIC
+  CABLE SW2 G1/0/1 - SRV1 NIC
+  RANGE SW1 G1/0/1-10 = VLAN 10
+  RANGE SW1 G1/0/11-20 = VLAN 20
+  RANGE SW2 G1/0/1-8 = VLAN 30
+  QUESTION pasted. Builder ticked: Rack 1C → Appendix A set | SW1: ports G1/0/1 - 10 = VLAN 10 (already set) | SW1: ports G1/0/11 - 20 = VLAN 20 (already set) | SW2: ports G1/0/1 - 8 = VLAN 30 (already set) | R1 = DHCP server | SW1 / VLAN 10 → IP spoofing | SW1 / VLAN 20 → IP spoofing | SW1 / VLAN 10 → IP + MAC spoofing | SW1 / VLAN 20 → IP + MAC spoofing | SW2 / VLAN 30 → ARP poisoning (DAI)
+  TABLE ok  | R1 | G0/0/0 | 172.16.0.1 | 255.255.255.252 | - | - |  ->  R1 G0/0/0 = 172.16.0.1/30
+  TABLE ok  | DSW1 | G1/0/23 | 172.16.0.2 | 255.255.255.252 | - | - |  ->  DSW1 G1/0/23 = 172.16.0.2/30
+  TABLE ok  | DSW1 | VLAN 10 | 192.168.10.1 | 255.255.255.0 | - | - |  ->  DSW1 VLAN 10 interface = 192.168.10.1/24 (the gateway of VLAN 10)
+  TABLE ok  | DSW1 | VLAN 20 | 192.168.20.1 | 255.255.255.0 | - | - |  ->  DSW1 VLAN 20 interface = 192.168.20.1/24 (the gateway of VLAN 20)
+  TABLE ok  | DSW1 | VLAN 30 | 192.168.30.1 | 255.255.255.0 | - | - |  ->  DSW1 VLAN 30 interface = 192.168.30.1/24 (the gateway of VLAN 30)
+  TABLE ok  | PC-A | NIC | DHCP | DHCP | 192.168.10.1 | 8.8.8.8 |  ->  PC-A: DHCP client (VLAN 10 on DHCP)
+  TABLE ok  | PC-B | NIC | 192.168.20.5 | 255.255.255.0 | 192.168.20.1 | 8.8.8.8 |  ->  PC-B = 192.168.20.5/24. VLAN 20 set to static: no DHCP pool or relay for it. If other PCs in VLAN 20 use DHCP, set it back to DHCP in the grid
+  TABLE ok  | SRV1 | NIC | 192.168.30.10 | 255.255.255.0 | 192.168.30.1 | 8.8.8.8 |  ->  SRV1 = 192.168.30.10/24
+  BY HAND: SW1: delete the range G1/0/1-10 = VLAN 20 the question paste added (it read "G1/0/1 - 10) and VLAN 20"); my G1/0/1-10 = VLAN 10 stays
+  BY HAND: SW1 G1/0/1-10: untick IP + MAC spoofing, keep IP spoofing only (item 1: only the IP address is checked)
+  BY HAND: SW1 G1/0/11-20: keep IP + MAC spoofing only, untick plain IP spoofing (item 2)
+  BY HAND: VLAN 10 {"prefix":"24"}
+  BY HAND: VLAN 20 {"mode":"dhcp"}
+  BY HAND: VLAN 30 {"mode":"static"}
+  BY HAND: SW1: "Hosts with a static IP": PC-B 192.168.20.5, 00e0.4c68.0b22, VLAN 20, G1/0/20 (item 2, PC-B keeps working; the SW1 warning)
+  BY HAND: SW2: "Hosts with a static IP": SRV1 192.168.30.10, 00e0.4c68.0c33, VLAN 30, G1/0/1 (item 3; the SW2 warning)
+
+WARNINGS (the builder's Checks tab)
+  none
+
+===== SW1 (access switch)
+enable
+configure terminal
+hostname SW1
+vlan 10
+ name VLAN10
+ exit
+vlan 20
+ name VLAN20
+ exit
+vlan 30
+ name VLAN30
+ exit
+ip dhcp snooping
+ip dhcp snooping vlan 10,20
+no ip dhcp snooping information option
+ip source binding 00e0.4c68.0b22 vlan 20 192.168.20.5 interface GigabitEthernet1/0/20
+interface GigabitEthernet1/0/24
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20,30
+ ip dhcp snooping trust
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/1 - 10
+ switchport mode access
+ switchport access vlan 10
+ spanning-tree portfast
+ ip verify source
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/11 - 20
+ switchport mode access
+ switchport access vlan 20
+ spanning-tree portfast
+ switchport port-security
+ ip verify source mac-check
+ no shutdown
+ exit
+end
+-- checks: show vlan brief | show interfaces trunk | show ip dhcp snooping | show ip dhcp snooping binding | show ip verify source | show port-security interface GigabitEthernet1/0/11
+
+===== SW2 (access switch)
+enable
+configure terminal
+hostname SW2
+vlan 10
+ name VLAN10
+ exit
+vlan 20
+ name VLAN20
+ exit
+vlan 30
+ name VLAN30
+ exit
+ip dhcp snooping
+ip dhcp snooping vlan 30
+no ip dhcp snooping information option
+ip arp inspection vlan 30
+arp access-list STATIC-HOSTS
+ permit ip host 192.168.30.10 mac host 00e0.4c68.0c33
+ exit
+ip arp inspection filter STATIC-HOSTS vlan 30
+interface GigabitEthernet1/0/24
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20,30
+ ip dhcp snooping trust
+ ip arp inspection trust
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/1 - 8
+ switchport mode access
+ switchport access vlan 30
+ spanning-tree portfast
+ no shutdown
+ exit
+end
+-- checks: show vlan brief | show interfaces trunk | show ip dhcp snooping | show ip dhcp snooping binding | show ip arp inspection vlan 30
+
+===== DSW1 (L3 distribution switch)
+enable
+configure terminal
+hostname DSW1
+ip routing
+vlan 10
+ name VLAN10
+ exit
+vlan 20
+ name VLAN20
+ exit
+vlan 30
+ name VLAN30
+ exit
+interface GigabitEthernet1/0/23
+ no switchport
+ ip address 172.16.0.2 255.255.255.252
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/1 - 2
+ switchport mode trunk
+ switchport trunk allowed vlan 10,20,30
+ no shutdown
+ exit
+interface Vlan10
+ ip address 192.168.10.1 255.255.255.0
+ ip helper-address 172.16.0.1
+ no shutdown
+ exit
+interface Vlan20
+ ip address 192.168.20.1 255.255.255.0
+ ip helper-address 172.16.0.1
+ no shutdown
+ exit
+interface Vlan30
+ ip address 192.168.30.1 255.255.255.0
+ no shutdown
+ exit
+end
+-- checks: show vlan brief | show ip interface brief | show interfaces trunk
+
+===== R1 (internal router, DHCP server)
+enable
+configure terminal
+hostname R1
+interface GigabitEthernet0/0/0
+ ip address 172.16.0.1 255.255.255.252
+ no shutdown
+ exit
+ip dhcp excluded-address 192.168.10.1
+ip dhcp pool VLAN10-POOL
+ network 192.168.10.0 255.255.255.0
+ default-router 192.168.10.1
+ dns-server 8.8.8.8
+ exit
+ip dhcp excluded-address 192.168.20.1
+ip dhcp excluded-address 192.168.20.5
+ip dhcp pool VLAN20-POOL
+ network 192.168.20.0 255.255.255.0
+ default-router 192.168.20.1
+ dns-server 8.8.8.8
+ exit
+ip route 192.168.10.0 255.255.255.0 172.16.0.2
+ip route 192.168.20.0 255.255.255.0 172.16.0.2
+ip route 192.168.30.0 255.255.255.0 172.16.0.2
+end
+-- checks: show ip interface brief | show ip dhcp binding | show ip dhcp pool | show ip route
+
+===== TEST STEPS
+# 1. Cables (before anything else)
+  R1 :: show ip interface brief  => G0/0/0: up / up
+  DSW1 :: show interfaces status | include connected  => G1/0/1, G1/0/2, G1/0/23 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors.
+  SW1 :: show interfaces status | include connected  => G1/0/1, G1/0/20, G1/0/24 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors. Check the Vlan column: G1/0/1 = VLAN 10 (PC-A), G1/0/20 = VLAN 20 (PC-B). A PC port still showing VLAN 1 means the paste lost lines: paste that switch's block again.
+  SW2 :: show interfaces status | include connected  => G1/0/1, G1/0/24 must be in the list. A cabled port that is missing (notconnect) has its other end in the wrong place: check with show cdp neighbors. Check the Vlan column: G1/0/1 = VLAN 30 (SRV1). A PC port still showing VLAN 1 means the paste lost lines: paste that switch's block again.
+# 2. Every link, device to device
+  R1 :: ping 172.16.0.2  => !!!!!  DSW1 G1/0/23
+# 4. PCs (Wi-Fi OFF on every PC that is cabled to the rack)
+  PC on SW1 G1/0/1 (VLAN 10) :: ipconfig /release · ipconfig /renew · ping 192.168.10.1  => an address in 192.168.10.0/24, gateway 192.168.10.1. Replies.
+  PC on SW1 G1/0/11 (VLAN 20) :: ipconfig /release · ipconfig /renew · ping 192.168.20.1  => an address in 192.168.20.0/24, gateway 192.168.20.1. Replies.
+  PC on SW2 G1/0/1 (VLAN 30) :: ping 192.168.30.1  => Replies.
+  PC-B :: ping 192.168.20.1  => Replies.
+  SRV1 :: ping 192.168.30.1  => Replies.
+  PC on SW1 G1/0/1 (VLAN 10) :: ping 192.168.20.5  => Replies from PC-B in VLAN 20: routing between the VLANs works. If only this fails, turn off the Windows firewall on PC-B.
+  PC on SW1 G1/0/1 (VLAN 10) :: ping 192.168.30.10  => Replies from SRV1 in VLAN 30: routing between the VLANs works. If only this fails, turn off the Windows firewall on SRV1.
+  proof SW1 :: show ip verify source  => filter type ip on G1/0/1-10, with the PC's leased address
+  proof SW1 :: show ip verify source  => filter type ip-mac on G1/0/11-20, with the PC's leased address
+  proof SW1 :: show port-security interface GigabitEthernet1/0/11  => Port Security Enabled
+  proof SW2 :: show ip arp inspection vlan 30  => Configuration Enabled, Operation Active. During an attack: show ip arp inspection statistics shows drops

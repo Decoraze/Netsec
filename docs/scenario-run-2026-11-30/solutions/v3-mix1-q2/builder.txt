@@ -1,0 +1,135 @@
+SCENARIO: v3-mix1-q2
+TOOL: ict2217-topology-config-builder.html @ 8c62da0 (EtherChannel, final 30 Nov) (engine driven by node, not the page)
+
+STEPS (everything done in the builder, in order)
+  RACK 1C, ISP1
+  DEVICE router R2
+  DEVICE fw FW1
+  DEVICE pc PC-C
+  DEVICE isp ISP
+  CABLE R2 G0/0/0 - ISP NIC
+  CABLE R2 G0/0/1 - FW1 E1/1
+  CABLE FW1 E1/4 - PC-C NIC
+  QUESTION pasted. Builder ticked: Rack 1C → Appendix A set | PC-C = web server (reachable from outside) | FW1 → Slowloris defence
+    hint: Syslog / NTP / NetFlow / views / privilege / VRF mentioned: tick them under Topic 3 on the device.
+  TABLE ok  | R2 | G0/0/0 | Refer to Appendix A | Refer to Appendix A | - | - |  ->  R2 G0/0/0: filled in automatically (Appendix A)
+  TABLE ok  | R2 | G0/0/1 | Suitable IP | 255.255.255.252 | - | - |  ->  R2 G0/0/1: filled in automatically (suitable IP)
+  TABLE ok  | FW1 | E1/1 | 192.168.100.1 | 255.255.255.252 | - | - |  ->  FW1 E1/1 = 192.168.100.1/30
+  TABLE ok  | FW1 | E1/4 | Suitable IP | 255.255.255.240 | - | - |  ->  FW1 E1/4: filled in automatically (suitable IP)
+  TABLE BAD | PC-C | NIC | 192.168.50.10 | 255.255.255.240 | FW1 E1/4 | 8.8.8.8 |  ->  no switch has a port range for E1/4 yet. Right-click the switch, add the range, then press Apply again
+  BY HAND: grid PC-C NIC = 192.168.50.10/28
+  BY HAND: R2: tick "Inside users spoofing IPs out to the Internet (ANTI-SPOOF)" (part 1, attack 2; the question paste did not tick it)
+  BY HAND: Appendix A typed by hand: web server static at the FIRST usable public address (.25), shared pool = the LAST TWO usable (.29 - .30)
+  BY HAND: FW1: Slowloris "Max per client" = 15 (part 3: one external client may hold at most 15 connections)
+  BY HAND: PC-C: tick the Syslog server role (Tftpd64 runs at PC-C)
+  BY HAND: R2 Topic 3: Syslog on, level 4 warnings and above, timestamps on (server = PC-C by its role)
+  BY HAND: R2 Topic 3: NTP client of the Internet time source 0.sg.pool.ntp.org (part 3), "Authenticated (key 1)" left ticked so R2 can serve authenticated time to FW1
+  BY HAND: FW1 Topic 3: NTP client, server box left on auto (R2), "Authenticated (key 1)" ticked
+  BY HAND: Names and secrets: NTP key = Rack1C-Time (the paper)
+
+WARNINGS (the builder's Checks tab)
+  none
+
+===== FW1 (firewall)
+enable
+configure terminal
+hostname FW1
+clear configure nat
+interface Ethernet1/1
+ no switchport
+ nameif outside
+ security-level 0
+ ip address 192.168.100.1 255.255.255.252
+ no shutdown
+ exit
+interface Ethernet1/4
+ no switchport
+ nameif dmz
+ security-level 50
+ ip address 192.168.50.1 255.255.255.240
+ no shutdown
+ exit
+route outside 0.0.0.0 0.0.0.0 192.168.100.2
+access-list OUTSIDE-IN extended permit tcp any host 192.168.50.10 eq www
+access-list OUTSIDE-IN extended permit udp host 192.168.100.2 host 192.168.50.10 eq syslog
+access-group OUTSIDE-IN in interface outside
+access-list WEB-TRAFFIC extended permit tcp any host 192.168.50.10 eq www
+class-map WEB-CLASS
+ match access-list WEB-TRAFFIC
+ exit
+policy-map WEB-POLICY
+ class WEB-CLASS
+  set connection conn-max 100 per-client-max 15
+  exit
+ exit
+service-policy WEB-POLICY interface outside
+policy-map global_policy
+ class inspection_default
+  inspect icmp
+  exit
+ exit
+ntp authentication-key 1 md5 Rack1C-Time
+ntp trusted-key 1
+ntp authenticate
+ntp server 192.168.100.2 key 1 source outside
+end
+-- checks: show interface ip brief | show nameif | show route | show access-list | show conn | show service-policy interface outside | show ntp status
+
+===== R2 (edge router (ISP link, NAT))
+enable
+configure terminal
+hostname R2
+ip access-list extended ANTI-SPOOF
+ 10 permit ip 192.168.50.0 0.0.0.15 any
+ 20 permit ip 192.168.100.0 0.0.0.3 any
+ 100 deny ip any any log
+ exit
+interface GigabitEthernet0/0/0
+ ip address 172.17.9.13 255.255.255.252
+ ip nat outside
+ no shutdown
+ exit
+interface GigabitEthernet0/0/1
+ ip address 192.168.100.2 255.255.255.252
+ ip nat inside
+ ip access-group ANTI-SPOOF in
+ no shutdown
+ exit
+ip access-list standard NAT-INSIDE
+ permit 192.168.50.0 0.0.0.15
+ permit 192.168.100.0 0.0.0.3
+ exit
+ip nat pool PUBLIC 203.149.210.29 203.149.210.30 netmask 255.255.255.248
+ip nat inside source list NAT-INSIDE pool PUBLIC overload
+ip nat inside source static 192.168.50.10 203.149.210.25
+ip route 0.0.0.0 0.0.0.0 172.17.9.14
+ip route 192.168.50.0 255.255.255.240 192.168.100.1
+service timestamps log datetime msec
+logging host 192.168.50.10
+logging trap warnings
+ntp authentication-key 1 md5 Rack1C-Time
+ntp trusted-key 1
+ntp authenticate
+ntp server 0.sg.pool.ntp.org key 1
+end
+-- checks: show ip interface brief | show access-lists | show ip nat translations | show ip route | show logging | show ntp status | show ntp associations
+
+===== TEST STEPS
+# 1. Cables (before anything else)
+  R2 :: show ip interface brief  => G0/0/0, G0/0/1: up / up
+  FW1 :: show interface ip brief  => E1/1, E1/4: up / up
+# 2. Every link, device to device
+  FW1 :: ping 192.168.100.2  => !!!!!  R2 G0/0/1
+  FW1 :: ping 192.168.50.10  => !!!!!  PC-C (works once that PC is set up)
+# 3. Internet through NAT
+  R2 :: ping 172.17.9.14  => !!!!!  If it fails: the ISP cable goes in the first left-most ID port on the rack panel (ISP1, Lab 1.6 Appendix A).
+  R2 :: ping 8.8.8.8 source GigabitEthernet0/0/1  => !!!!!  A plain "ping 8.8.8.8" typed on R2 fails and that is normal: it leaves with the ISP-link address, which NAT does not translate.
+  FW1 :: ping 8.8.8.8  => !!!!!
+  R2 :: show ip nat translations  => inside addresses shown as 203.149.210.29 to 203.149.210.30; the web server always as 203.149.210.25
+# 4. PCs (Wi-Fi OFF on every PC that is cabled to the rack)
+  PC-C :: ping 192.168.50.1 · ping 8.8.8.8  => Replies.
+  A PC outside the rack (campus Wi-Fi) :: browse to http://203.149.210.25  => the web page of PC-C
+  proof FW1 :: show service-policy interface outside  => WEB-POLICY: conn-max and per-client-max, with counters
+  proof FW1 :: show ntp status  => Clock is synchronized, with a stratum one higher than its server. show ntp associations: a * in front of the server. On the firewall the * can lag a few minutes behind the status line: it jumps its clock first (seen on rack 1D).
+  proof R2 :: show access-lists ANTI-SPOOF  => permits for the real inside subnets; the deny line counts spoofed packets
+  proof R2 :: show ntp status  => Clock is synchronized, with a stratum one higher than its server. show ntp associations: a * in front of the server. Allow 1 to 3 minutes after pasting.

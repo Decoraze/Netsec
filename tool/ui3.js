@@ -53,7 +53,7 @@ function bindSecrets(){ $('secrets').addEventListener('input',function(e){ var k
 function renderChips(){ $('qChips').innerHTML=chips.map(function(c,i){ return '<span class="chip'+(c.off?' off':'')+'">'+esc(c.label)+(c.undo&&!c.off?' <button data-chip="'+i+'" title="Undo this tick" aria-label="Undo">✕</button>':'')+'</span>'; }).join('')+hints.map(function(h){ return '<span class="chip hint">'+esc(h)+'</span>'; }).join('');
   $('qIps').innerHTML=dIps.length?'<p class="h" style="margin-top:8px">Addresses found in the text:</p><div class="tw"><table><tr><th>Given</th><th>Network</th><th>Mask</th><th>Wildcard</th><th>Usable</th><th>Broadcast</th></tr>'+dIps.map(function(c){ return '<tr class="m"><td>'+c.ip+'/'+c.p+'</td><td>'+c.net+'</td><td>'+c.mask+'</td><td>'+c.wc+'</td><td>'+c.first+' – '+c.last+'</td><td>'+c.bc+'</td></tr>'; }).join('')+'</table></div>':''; }
 function renderRep(){ $('tRep').innerHTML=tableRep.map(function(r){ return '<li class="'+(r.ok?'ok':'no')+'">'+(r.ok?'✓ ':'✗ ')+esc(r.msg)+' <span class="h m">· '+esc(r.line)+'</span></li>'; }).join(''); }
-function bindQ(){ $('bDetect').onclick=function(){ var t=$('qText').value; if(!t.trim()){ $('qInfo').textContent='Type or paste the question text first.'; return; } pushUndo(); st.question=t; var r=E.detect(st,t); chips=r.acts; hints=r.hints; dIps=r.ips; $('qInfo').textContent=chips.length?(chips.length+' thing'+(chips.length>1?'s':'')+' set. Check each one:'):'Nothing was ticked.'; changed(); renderChips(); };
+function bindQ(){ $('bDetect').onclick=function(){ var t=$('qText').value; if(!t.trim()){ $('qInfo').textContent='Type or paste the question text first.'; return; } pushUndo(); st.question=t; st.qHist=st.qHist||[]; if(st.qHist.indexOf(t.trim())<0) st.qHist.push(t.trim()); var r=E.detect(st,t); chips=r.acts; hints=r.hints; dIps=r.ips; $('qInfo').textContent=chips.length?(chips.length+' thing'+(chips.length>1?'s':'')+' set. Check each one:'):'Nothing was ticked.'; changed(); renderChips(); };
   $('qChips').addEventListener('click',function(e){ var b=e.target.closest('[data-chip]'); if(!b) return; var c=chips[+b.dataset.chip]; if(c&&c.undo&&!c.off){ pushUndo(); c.undo(); c.off=true; changed(); renderChips(); } });
   $('qText').addEventListener('input',function(){ st.question=this.value; schedSave(); });
   $('bTable').onclick=function(){ var t=$('tText').value; if(!t.trim()) return; pushUndo(); st.table=t; tableRep=E.applyTable(st,t); changed(); renderRep(); };
@@ -142,6 +142,22 @@ function bindTop(){ document.querySelector('header.top').addEventListener('click
   $('bImport').onclick=function(){ $('fImport').click(); };
   $('fImport').onchange=function(){ var f=this.files[0]; if(!f) return; var rd=new FileReader(); rd.onload=function(){ try{ var s=JSON.parse(rd.result); if(!s||!Array.isArray(s.devices)) throw 0; pushUndo(); replaceState(s); hint('Imported.'); }catch(e){ hint('That file is not a topology exported from this tool.',true); } }; rd.readAsText(f); this.value=''; };
   $('plat').onchange=function(){ pushUndo(); st.platform=this.value; palLabels(); changed(); if(st.cables.length) hint('Port names already on the canvas were not changed. Reload the past paper from the top bar, or click each cable to pick the '+(st.platform==='pt'?'Packet Tracer':'real')+' port.',true); }; }
+/* ---------- suggestions pop-up: nothing changes until Apply ---------- */
+var sugMin=false, sugSeen={};
+function renderSug(){ var box=$('sug'); if(!box) return; var L=(R&&R.suggest)||[], fresh=false;
+  L.forEach(function(s){ if(!sugSeen[s.id]){ sugSeen[s.id]=1; fresh=true; } }); if(fresh) sugMin=false;
+  if(!L.length){ box.hidden=true; box.innerHTML=''; return; } box.hidden=false;
+  if(sugMin){ box.className='min'; box.innerHTML='<button data-sg="open">'+L.length+' suggestion'+(L.length>1?'s':'')+' to check</button>'; return; }
+  box.className='';
+  box.innerHTML='<div class="sgh"><b>Check before you copy ('+L.length+')</b><button data-sg="min" title="Hide for now">Hide</button></div>'
+   +L.map(function(s,i){ return '<div class="sgi"><div class="sgt">'+esc(s.title)+'</div><div class="sgx">'+esc(s.text)+'</div><div class="sgb"><button class="pri" data-sg="apply" data-i="'+i+'">Apply</button><button data-sg="keep" data-i="'+i+'">Keep as is</button></div></div>'; }).join('')
+   +'<div class="sgf">Nothing changes until you press Apply. Changed your mind? Undo (Ctrl+Z).</div>'; }
+document.addEventListener('click',function(e){ var b=e.target&&e.target.closest?e.target.closest('#sug [data-sg]'):null; if(!b) return; var a=b.getAttribute('data-sg');
+  if(a==='min'){ sugMin=true; renderSug(); return; } if(a==='open'){ sugMin=false; renderSug(); return; }
+  var s=R&&R.suggest&&R.suggest[+b.getAttribute('data-i')]; if(!s) return; pushUndo();
+  if(a==='apply') s.apply.forEach(function(p){ E.setPath(st,p[0],p[1]); });
+  else if(a==='keep'){ st.dismissed=st.dismissed||{}; st.dismissed[s.id]=true; }
+  changed(); });
 window.TOOL={get state(){return st;},get result(){return R;},set:function(s){replaceState(s);},refresh:changed,pasteText:function(n){ var k=R&&R.configs.filter(function(x){return x.name===n;})[0]; return k?pasteText(k):null; }};
 load(); bindCanvas(); bindPanel(); bindGrid(); bindRack(); bindSecrets(); bindQ(); bindOut(); bindTop(); fit(); setMode('select'); all();
 var rzT=null; window.addEventListener('resize',function(){ clearTimeout(rzT); rzT=setTimeout(function(){ if(fit()){ renderCanvas(); schedSave(); } },200); });

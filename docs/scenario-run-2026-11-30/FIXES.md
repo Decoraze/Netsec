@@ -106,3 +106,11 @@
 - 12:20 (from JY's full run): the question check no longer keeps 'tick it by hand' warnings for double tagging, ping sweep / port scan, smurf, NAT without overload and AAA once they are ticked. Display only; configs unchanged.
 - 13:45 (approved by Aurelius, from the Set 2 drill): the question reader sets the NAT pool size from 'NAT pool ... with all the usable addresses' (pool to the last usable) and 'the first N usable addresses' (pool of N). The web-server-in-pool warning still fires if a static address is also needed. Configs unchanged unless that wording is in the question.
 - 14:20 (approved by Aurelius: wording/reader changes, configs unchanged): the question reader now reads 'switchports G1/0/1 to G1/0/12 are in VLAN 10' (and ', G1/0/13 to G1/0/23 are in VLAN 20'); ticks the Web role when an external user must visit the web server and only one host can be it (name with web/www, else the only server); reads the TACACS+ / RADIUS key ('shared key X') and the server host ('TACACS+ server running at PC-C' / 'at the Web server'). Regression: configs unchanged; only the reader's ticks differ.
+- 15:00 (asked for by Aurelius: "more fool proof … with confirmation as a pop up"): a "Check before you copy" pop-up (bottom right). Each item has Apply / Keep as is; nothing changes until Apply; Ctrl+Z undoes; "Hide" shrinks it to a button. It suggests:
+  - OSPF + Cable-pull tracking when the layout can drop replies after one cable pull (Set 3 / PY2 shape) and the question does not ask for static routes. This replaces the automatic switch tried at 14:40, which was never committed.
+  - Cable-pull tracking when OSPF and HSRP are on without it.
+  - OSPF on when the question names OSPF; OSPF off when it asks for static routes.
+  - Untick a defence the question text does not ask for (checked with the reader and a keyword list, across every question pressed through Detect).
+  - Untick DHCP starvation / rogue DHCP on a VLAN whose PCs use fixed addresses.
+  - Untick NTP "Authenticated" when the question gives no key.
+  - Regression: configs, warnings and explain rows identical to 2bb7a92 on all 1,637 captured states; no suggestion on S1–S5, Paper D, Paper P or PY1–PY9 after Detect; page test tool/sugui.js (20 checks).

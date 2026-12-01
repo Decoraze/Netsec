@@ -28,7 +28,7 @@ function load(){ var s=null; try{ s=localStorage.getItem(KEY); }catch(e){} if(s)
 function save(){ try{ localStorage.setItem(KEY,JSON.stringify(st)); $('saved').textContent='saved'; }catch(e){ $('saved').textContent='not saved'; } }
 function schedSave(){ $('saved').textContent='…'; clearTimeout(saveT); saveT=setTimeout(save,250); }
 function pushUndo(){ undo.push(JSON.stringify(st)); if(undo.length>80) undo.shift(); }
-function recalc(){ try{ R=E.run(st); $('err').style.display='none'; }catch(e){ R=null; $('err').style.display='block'; $('err').textContent='The generator hit an error. Undo your last step (Ctrl+Z).\n'+((e&&e.stack)||e); } }
+function recalc(){ try{ R=E.run(st); $('err').style.display='none'; }catch(e){ R=null; $('err').style.display='block'; $('err').textContent='The generator hit an error. Undo your last step (Ctrl+Z).\n'+((e&&e.stack)||e); } try{ renderSug(); }catch(e){} }
 function ident(el){ if(!el||!el.dataset) return null; if(el.id) return '#'+el.id; var d=el.dataset; if(d.p) return '[data-p="'+d.p+'"]'; if(d.a) return '[data-a="'+d.a+'"][data-f="'+d.f+'"]'; if(d.v) return '[data-v="'+d.v+'"][data-f="'+d.f+'"]'; if(d.s) return '[data-s="'+d.s+'"]'; return null; }
 function changed(){ var ae=document.activeElement, id=(ae&&ae!==document.body)?ident(ae):null;
   recalc(); renderCanvas(); renderPanel(); renderGrid(); renderOut(); renderRack();

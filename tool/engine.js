@@ -1294,6 +1294,7 @@ function snapshot(st){ var r=run(st), b={}; r.configs.forEach(function(k){ b[k.n
 function getPath(o,p){ var a=p.split('.'); for(var i=0;i<a.length;i++){ if(o==null) return undefined; o=o[a[i]]; } return o; }
 function setPath(o,p,v){ var a=p.split('.'); for(var i=0;i<a.length-1;i++){ if(o[a[i]]==null) o[a[i]]={}; o=o[a[i]]; } o[a[a.length-1]]=v; }
 function detect(st,raw){ var acts=[], hints=[], t=String(raw||'').replace(/[–—]/g,'-').replace(/\s+/g,' ');
+  t=t.replace(/\bswitch\s?ports\b/gi,'ports').replace(/\b((?:GigabitEthernet|Gi|G)\s?(\d+\/\d+\/)(\d+))\s+to\s+(?:(?:GigabitEthernet|Gi|G)\s?(\d+\/\d+\/))?(\d+)\b(?=[^.;]{0,40}\bvlan\b)/gi,function(all,a,pre,n1,pre2,n2){ return (pre2&&pre2!==pre)||(+n2<=+n1)?all:a+' - '+n2; });
   function esc(s){ return s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'); }
   var C=analyse(st), m;
   var ment=[]; st.devices.forEach(function(d){ var re=new RegExp('(^|[^A-Za-z0-9])'+esc(d.name)+'(?![A-Za-z0-9])','gi'), x; while((x=re.exec(t))){ ment.push({pos:x.index+x[1].length,d:d}); if(re.lastIndex===x.index) re.lastIndex++; } });
@@ -1332,7 +1333,7 @@ function detect(st,raw){ var acts=[], hints=[], t=String(raw||'').replace(/[–�
   while((m=rp1.exec(t))){ var a1=m.index, b1=m.index+m[0].length, inP=swM.filter(function(x){ return x.pos>a1&&x.pos<b1; }).map(function(x){return x.d;});
     var sw1=inP.length?[inP[0]]:[]; if(!sw1.length){ var lb=lastBefore(a1,isSwitch); if(lb) sw1=[lb]; }
     addRange(sw1,m[3],m[1],inP.length?'named':'guess'); used.push([a1,b1]); }
-  var rr=new RegExp('(?:\\bports?\\s+|\\b(?:or|and)\\s+)('+PRT+')([^.;]{0,90}?)vlan\\s*(\\d+)','gi'), lastC=null;
+  var rr=new RegExp('(?:\\bports?\\s+|\\b(?:or|and)\\s+|,\\s*)('+PRT+')([^.;]{0,90}?)vlan\\s*(\\d+)','gi'), lastC=null;
   while((m=rr.exec(t))){ var mi=m.index, me=m.index+m[0].length; if(used.some(function(u){ return mi>=u[0]&&mi<u[1]; })) { continue; }
     var rStart=m.index+m[0].indexOf(m[1]), rEnd=rStart+m[1].length, sws=[], how='named';
     // a) between the range and its VLAN
@@ -1405,6 +1406,9 @@ function detect(st,raw){ var acts=[], hints=[], t=String(raw||'').replace(/[–�
     if(sws2) tick(sws2.cfg,'psViol',vio,sws2.name+': port security violation '+vio+' (port stays up'+(vio==='restrict'?', drop + log':', drop only')+')'); else hints.push('"Port stays up": set port security violation to '+vio+' on the switch.'); }
   var rw=/web\s+server\s+(?:hosted\s+|running\s+)?(?:at|on)\s+(?:the\s+)?([A-Za-z][\w-]*)/gi, seenW={};
   while((m=rw.exec(t))){ var dw=devByName(st,m[1]); if(dw&&isHost(dw)&&!seenW[dw.id]){ seenW[dw.id]=1; tick(dw.cfg,'roles.web',true,dw.name+' = web server (reachable from outside)'); } }
+  if(!Object.keys(seenW).length&&t.split(/\.\s+/).some(function(se){ return /(?:visit|access|reach|browse\s+to|open)\s+(?:the\s+)?web\s*(?:server|page|site)\b/i.test(se)&&/\bexternal|\binternet\b|\boutside\b|\bpublic\b/i.test(se); })&&!st.devices.some(function(d){ return d.cfg&&d.cfg.roles&&d.cfg.roles.web; })){
+    var wc=st.devices.filter(function(d){ return isHost(d)&&/web|www/i.test(d.name); }); if(!wc.length) wc=st.devices.filter(function(d){ return d.type==='server'; });
+    if(wc.length===1) tick(wc[0].cfg,'roles.web',true,wc[0].name+' = web server (reachable from outside)'); else hints.push('Web server: tick the Web role on the right PC or server by hand.'); }
 
   // attacks
   var work=t.toLowerCase(), found=[];
@@ -1448,6 +1452,12 @@ function detect(st,raw){ var acts=[], hints=[], t=String(raw||'').replace(/[–�
   Object.keys(aaaDev).forEach(function(id){ var a=aaaDev[id], win=t.slice(Math.max(0,a.pos-140),a.pos+160).toLowerCase(), con=/console/.test(win), vty=/\bssh\b|\bvty\b|telnet|remote/.test(win), scope=(con&&!vty)?'con':(vty&&!con)?'vty':'all', srv=(a.tac&&a.rad)?'both':a.rad?'rad':'tac', o=JSON.parse(JSON.stringify(a.d.cfg.t3.aaa));
     var same=!!(o.on&&o.srv===srv&&o.scope===scope); a.d.cfg.t3.aaa.on=true; a.d.cfg.t3.aaa.srv=srv; a.d.cfg.t3.aaa.scope=scope;
     acts.push({label:a.d.name+' → '+(srv==='both'?'TACACS+ then RADIUS':srv==='rad'?'RADIUS':'TACACS+')+', '+(scope==='con'?'console only':scope==='vty'?'vty (SSH) only':'console + vty')+(same?' (already set)':''),undo:same?null:function(){ a.d.cfg.t3.aaa=o; }}); });
+  (function(){ var rk=/(tacacs\+?|radius)[^.]{0,160}?\b(?:shared\s+)?(?:secret\s+)?key\s+(?:of\s+|is\s+)?["']?([A-Za-z0-9!@#$%^&*_\-]{4,})/gi, x;
+    while((x=rk.exec(t))){ var isR=/radius/i.test(x[1]); tick(st.secrets,isR?'radKey':'tacKey',x[2],(isR?'RADIUS':'TACACS+')+' key '+x[2]); }
+    var rh=/(tacacs\+?|radius)\s+server\s+(?:(?:is\s+)?(?:running|hosted|located)\s+)?(?:at|on)\s+(?:the\s+)?([A-Za-z][\w-]*)(\s+server)?/gi;
+    while((x=rh.exec(t))){ var role=/radius/i.test(x[1])?'radius':'tacacs', hd=devByName(st,x[2]+(x[3]||''))||devByName(st,x[2]);
+      if(!hd&&/^web$/i.test(x[2])) hd=st.devices.filter(function(d){ return d.cfg&&d.cfg.roles&&d.cfg.roles.web; })[0]||null;
+      if(hd&&isHost(hd)) tick(hd.cfg,'roles.'+role,true,hd.name+' = '+(role==='radius'?'RADIUS':'TACACS+')+' server'); else hints.push((role==='radius'?'RADIUS':'TACACS+')+' server: tick its role on the right PC or server by hand.'); } })();
   var rs2=/\bssh\b|secure\s+remote\s+(?:access|management)/gi, sshSeen={};
   while((m=rs2.exec(t))){ var dS=nearest(m.index,isCfg,160,90); if(dS&&!sshSeen[dS.id]){ sshSeen[dS.id]=1; tick(dS.cfg,'t3.ssh.on',true,dS.name+' → SSH'); } }
   if(/redundan|is down|cable[^.]{0,30}(?:pull|remov|unplug|disconnect)/i.test(t)) hints.push('Redundancy: the tool ticks it by itself when two L3 switches share the VLANs or the switches form a loop.');

@@ -97,3 +97,4 @@
   - Question reader: the TACACS+/RADIUS act now says "(already set)" when nothing changes, so the question check no longer warns about AAA forever.
   - Explain rows: snooping rows only for VLANs that really use DHCP (otherwise "on only because DAI / IP Source Guard read its table"); DAI says ARP ACL first, then the snooping table; root primary no longer claims it stops an attacker taking the root; AAA says "Console logins" when the list is on line con only.
   - Configs unchanged on every regression paper.
+- 11:20 (approved by Aurelius): demo steps say "set the fixed address" instead of ipconfig /renew for a static PC; the cable-pull step uses the cable the question names ("the cable between SW2 and DSW1"), otherwise the uplink of the switch with the DHCP PCs; the DHCP-server PC's dnsmasq line hands out DNS 8.8.8.8 when the paper gives none and an ISP is cabled. Configs unchanged.

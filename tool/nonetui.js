@@ -30,4 +30,10 @@ const P2=fs.readFileSync(path.join(__dirname,'sugfix-p2.json'),'utf8');
   await p.fill('#qText','PC-A is able to access the Internet but PC-B is not.'); await p.click('#bDetect'); await p.waitForTimeout(300);
   ok(/VLAN 40 \(PC-B's ports\) → No Internet/.test(await p.locator('#qChips').innerText()),'reader ticks it from "…but PC-B is not"');
   ok(/NO-INTERNET-40/.test(await txt('DSW1')),'and the configs follow');
+  // Time-limited access tick shows its fields and writes a time-range on both gateways (Internet variant)
+  await p.evaluate(s=>window.TOOL.set(JSON.parse(s)),P2); await p.waitForTimeout(250);
+  await p.locator('[data-dev="'+ids.sw2+'"]').first().click(); await p.waitForTimeout(200);
+  const tb=p.locator('#panel [data-p="D.cfg.ranges.0.tw.on"]'); if(!(await tb.isVisible())){ const det=p.locator('#panel details').filter({has:tb}).first(); await det.locator('summary').first().click(); await p.waitForTimeout(150); }
+  await tb.check(); await p.waitForTimeout(300); ok(await p.locator('#panel [data-p="D.cfg.ranges.0.tw.from"]').count()===1,'time fields appear after ticking');
+  const t1=await txt('DSW1'), t2=await txt('DSW2'); ok(/time-range TR-VLAN40\n periodic weekdays 8:00 to 18:00/.test(t1)&&/permit ip 10\.40\.40\.0 0\.0\.0\.127 any time-range TR-VLAN40/.test(t1)&&/interface Vlan40\n ip access-group TIME-VLAN40 in/.test(t2),'time-range ACL on both gateways');
   console.log('errors:',errs.length?errs:'none'); if(errs.length) bad++; console.log(bad?('nonetui: '+bad+' FAILED'):'nonetui: all ok'); await b.close(); })();

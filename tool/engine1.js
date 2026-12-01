@@ -85,7 +85,7 @@ function t3def(){ return {
   syslog:{on:false,level:'informational',ts:false,server:'',src:''},
   netflow:{on:false,port:'',both:false,tos:false,ifin:false,collector:'',udp:'2055',v9:true,src:''},
   vrf:{on:false,port:'',ip:'',svc:false} }; }
-function rangeDef(){ return {ports:'',vlan:'',noNet:false,d:{mac:false,dtp:false,bpdu:false,starv:false,rogue:false,dai:false,ipsg:false,ipsgm:false}}; }
+function rangeDef(){ return {ports:'',vlan:'',noNet:false,tw:{on:false,dst:'',days:'weekdays',from:'08:00',to:'18:00'},d:{mac:false,dtp:false,bpdu:false,starv:false,rogue:false,dai:false,ipsg:false,ipsgm:false}}; }
 function cfgDef(type){
   if(type==='l2sw'||type==='l3sw') return {ranges:[],psMax:'',psViol:'shutdown',psSticky:false,starvRate:'10',daiRate:'',snoopMac:false,errSec:'',dtag:false,nativeVlan:'',rootGuard:false,stpRoot:false,unusedShut:false,unusedVlan:'',staticHosts:[],mgmtVlan:'',mgmtIp:'',dhcpServer:false,ecMode:'active',opt82:'switch',stpPrio:'',spanSrc:'',spanDst:'',acls:[],extra:'',t3:t3def()};
   if(type==='router') return {noNat:false,natNoOverload:false,dhcpServer:false,smurf:false,antiSpoof:false,edgeIn:false,bogonIn:false,patIf:false,acls:[],extra:'',t3:t3def()};

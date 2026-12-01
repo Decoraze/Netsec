@@ -199,6 +199,15 @@ function detect(st,raw){ var acts=[], hints=[], t=String(raw||'').replace(/[–�
       hints.push(h.name+' must not reach the Internet: tick "No Internet for this VLAN" on its port range by hand.'); });
     var on=/\bonly\s+(?:[A-Za-z][\w-]*\d[\w-]*|[A-Za-z]+-[A-Za-z0-9][\w-]*|(?:PCs?|hosts?|users?)\s+in\s+VLAN\s*\d+)\s+(?:can|may|is\s+allowed\s+to|are\s+allowed\s+to)\s+(?:access|reach|use|browse)\s+(?:the\s+)?internet\b/i.exec(t);
     if(on) hints.push('"Only … can access the Internet": tick "No Internet" on the port ranges of the other PCs.'); })();
+  /* "PCs in VLAN 20 may reach PC-S only on weekdays from 08:00 to 18:00" -> Time-limited access on VLAN 20's port ranges */
+  t.split(/(?<=\.)\s+/).forEach(function(se){ if(!/\bonly\b/i.test(se)) return; var vm=se.match(/\bVLAN\s*(\d+)/i), tm=se.match(/(\d{1,2}[:.]?\d{2})\s*(?:to|-|until|and|till)\s*(\d{1,2}[:.]?\d{2})/i), dm=se.match(/\b(weekdays?|monday\s+to\s+friday|mon(?:day)?\s*-\s*fri(?:day)?|weekends?|saturday\s+and\s+sunday|daily|every\s+day)\b/i);
+    if(!vm||!tm||!dm) return; var days=/week\s*end|saturday/i.test(dm[1])?'weekend':/daily|every/i.test(dm[1])?'daily':'weekdays';
+    var am=se.match(/\b(?:reach|access|connect\s+to|use)\s+(?:the\s+)?([A-Za-z][\w-]*|\d+\.\d+\.\d+\.\d+(?:\/\d+)?)/i), dst=''; if(am&&!/^internet$/i.test(am[1])){ var dv=devByName(st,am[1]); dst=dv?dv.name:(ip2n(am[1].split('/')[0])!==null?am[1]:''); if(!dst) return; }
+    var fx=function(x){ x=x.replace('.',':'); return /:/.test(x)?x:x.slice(0,-2)+':'+x.slice(-2); }, f=fx(tm[1]), to=fx(tm[2]), any=false;
+    st.devices.forEach(function(sw){ if(!isSwitch(sw)) return; (sw.cfg.ranges||[]).forEach(function(r){ if(String(r.vlan)!==vm[1]) return; any=true; r.tw=r.tw||{};
+      if(r.tw.on&&r.tw.dst===dst&&r.tw.days===days&&r.tw.from===f&&r.tw.to===to){ acts.push({label:sw.name+' / VLAN '+vm[1]+' → Time-limited access (already set)',undo:null}); return; }
+      var old=JSON.parse(JSON.stringify(r.tw)); r.tw={on:true,dst:dst,days:days,from:f,to:to}; acts.push({label:sw.name+' / VLAN '+vm[1]+' → Time-limited access to '+(dst||'the Internet')+', '+days+' '+f+'-'+to,undo:function(){ r.tw=old; }}); }); });
+    if(!any) hints.push('Time-limited access for VLAN '+vm[1]+': add its port range first, then press Detect again.'); });
   /* the recovery sentence covers every switch this question puts a defence on */
   var rvAll=t.match(/recover\w*(?:\s+(?:automatically|by\s+itself|itself|on\s+its\s+own|again))?\s+(?:after|in|within)\s+\d+\s*(?:s\b|sec|seconds)/gi)||[];
   if(rv&&rvAll.length===1&&!/manual/i.test(t)) Object.keys(defSw).forEach(function(k){ var dz=defSw[k]; if(String(dz.cfg.errSec||'')!==String(rv[1])) tick(dz.cfg,'errSec',String(rv[1]),dz.name+': auto-recover after '+rv[1]+' s'); });

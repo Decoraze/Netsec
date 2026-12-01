@@ -85,7 +85,7 @@ function t3def(){ return {
   syslog:{on:false,level:'informational',ts:false,server:'',src:''},
   netflow:{on:false,port:'',both:false,tos:false,ifin:false,collector:'',udp:'2055',v9:true,src:''},
   vrf:{on:false,port:'',ip:'',svc:false} }; }
-function rangeDef(){ return {ports:'',vlan:'',noNet:false,d:{mac:false,dtp:false,bpdu:false,starv:false,rogue:false,dai:false,ipsg:false,ipsgm:false}}; }
+function rangeDef(){ return {ports:'',vlan:'',noNet:false,tw:{on:false,dst:'',days:'weekdays',from:'08:00',to:'18:00'},d:{mac:false,dtp:false,bpdu:false,starv:false,rogue:false,dai:false,ipsg:false,ipsgm:false}}; }
 function cfgDef(type){
   if(type==='l2sw'||type==='l3sw') return {ranges:[],psMax:'',psViol:'shutdown',psSticky:false,starvRate:'10',daiRate:'',snoopMac:false,errSec:'',dtag:false,nativeVlan:'',rootGuard:false,stpRoot:false,unusedShut:false,unusedVlan:'',staticHosts:[],mgmtVlan:'',mgmtIp:'',dhcpServer:false,ecMode:'active',opt82:'switch',stpPrio:'',spanSrc:'',spanDst:'',acls:[],extra:'',t3:t3def()};
   if(type==='router') return {noNat:false,natNoOverload:false,dhcpServer:false,smurf:false,antiSpoof:false,edgeIn:false,bogonIn:false,patIf:false,acls:[],extra:'',t3:t3def()};
@@ -677,6 +677,39 @@ function generate(C){
       s.rm.forEach(function(m){ (NN[m.d.id]=NN[m.d.id]||[]).push({m:m,s:s,srcs:srcs,label:label}); }); });
     Object.keys(vs).forEach(function(v){ C.warn('No Internet for VLAN '+v+': that VLAN has no subnet or gateway yet, so nothing was written.'); });
     st.devices.forEach(function(d){ if(isHost(d)&&d.cfg&&d.cfg.noNet&&!hostDone[d.id]) C.warn(d.name+': "No Internet" is ticked but the PC is not cabled into a subnet yet.',d.name); }); })();
+
+  /* Time-limited access (Lab 2.1 time-based ACL): a VLAN may reach a host / subnet (or the Internet) only on set days and hours.
+     With a destination: the ACL goes in on the port of the destination's router that faces the VLAN (that router's clock decides).
+     Without one (the Internet): on the VLAN's own gateway, like No Internet. */
+  var TW={}, twClock={};
+  (function(){ function tnorm(x){ x=String(x||'').trim().replace('.',':'); var m=x.match(/^(\d{1,2}):?(\d{2})$/); return m&&+m[1]<24&&+m[2]<60?(+m[1])+':'+m[2]:null; }
+    st.devices.forEach(function(sw){ (sw.cfg.ranges||[]).forEach(function(r){ var w=r.tw, v=String(r.vlan||'').trim(); if(!w||!w.on||!v) return;
+      var seg=C.segs.filter(function(s){ return s.kind==='vlan'&&String(s.vlan)===v&&s.net; })[0]; if(!seg){ C.warn('Time-limited access for VLAN '+v+': that VLAN has no subnet yet.'); return; }
+      var f=tnorm(w.from), t=tnorm(w.to), days=/^(weekdays|weekend|daily)$/.test(w.days)?w.days:'weekdays'; if(!f||!t){ C.warn('Time-limited access for VLAN '+v+': type the times as hh:mm (e.g. 08:00 and 18:00).'); return; }
+      var key=v+'|'+(w.dst||'')+'|'+days+'|'+f+'|'+t; if(TW['#'+key]) return; TW['#'+key]=1;
+      var src=seg.net.key, dstTxt=String(w.dst||'').trim(), dst=null, dn=null;
+      if(dstTxt){ var dd=devByName(st,dstTxt); if(dd){ var ipd=C.devIp(dd); if(ipd){ dst=ipd+'/32'; dn=ip2n(ipd); } } else { var cc=parseCidr(dstTxt); if(cc){ dst=cc.key; dn=cc.netn; } else if(ip2n(dstTxt)!==null){ dst=dstTxt+'/32'; dn=ip2n(dstTxt); } }
+        if(!dst){ C.warn('Time-limited access for VLAN '+v+': "'+dstTxt+'" is not a device with an address or an IP / subnet.'); return; } }
+      var item={v:v,src:src,dst:dst,days:days,from:f,to:t,label:'VLAN '+v+(dst?' to '+(dd?dd.name+' ('+dst.replace('/32','')+')':dst):' to the Internet')};
+      var places=[];
+      if(dst){ var dseg=C.segs.filter(function(s){ return s.net&&dn>=s.net.netn&&dn<=s.net.bcn; })[0];
+        var gws=dseg?dseg.rm.filter(function(m){ return m.d.type==='router'||m.d.type==='l3sw'; }):[];
+        if(!gws.length){ C.warn('Time-limited access for '+item.label+': no router or L3 switch is the gateway of the destination (a firewall here?). Add the time-range lines by hand.'); return; }
+        gws.forEach(function(g){ var lk=C.lookup(g.d.id,seg.net.netn); if(lk&&lk.my&&!places.some(function(p){return p.m===lk.my;})) places.push({m:lk.my}); }); }
+      else seg.rm.filter(function(m){ return m.d.type==='router'||m.d.type==='l3sw'; }).forEach(function(m){ places.push({m:m}); });
+      if(!places.length){ C.warn('Time-limited access for '+item.label+': no place found for the ACL.'); return; }
+      places.forEach(function(p){ (TW[p.m.d.id]=TW[p.m.d.id]||[]).push({m:p.m,it:item}); twClock[p.m.d.id]=1; }); }); }); })();
+  function timeWin(K,d){ var L=TW[d.id]; if(!L) return; var n=0;
+    A(K,'clock timezone SGT 8 0','Time ranges follow this device\'s own clock: local time (SGT), and check show clock before the demo');
+    L.forEach(function(x){ var it=x.it, ifn=expandPort(x.m.port), tr='TR-VLAN'+it.v+(n?'-'+n:''), nm='TIME-VLAN'+it.v+(n?'-'+n:''); n++;
+      var rules=[]; if(!it.dst){ ['10.0.0.0/8','172.16.0.0/12','192.168.0.0/16','224.0.0.0/4'].forEach(function(p){ rules.push(aclRule('permit ip '+it.src+' '+p,false,false)); }); }
+      var dstS=it.dst||'any'; rules.push(aclRule('permit ip '+it.src+' '+dstS,false,false)+' time-range '+tr); rules.push(aclRule('deny ip '+it.src+' '+dstS,false,false));
+      var why='Time-limited access, '+it.label+': '+it.days+' '+it.from+' to '+it.to+' only (time-range '+tr+'), checked against '+d.name+'\'s clock';
+      A(K,'time-range '+tr,why); A(K,' periodic '+it.days+' '+it.from+' to '+it.to); A(K,' exit');
+      var exist=null, cur=null; K.L.forEach(function(o){ var s=o.s, mm; if(/^interface /.test(s)){ cur=s.slice(10).trim(); return; } if(!/^\s/.test(s)) cur=null; if(cur===ifn&&(mm=s.match(/^\s+ip access-group (\S+) in\s*$/))) exist=mm[1]; });
+      if(exist){ C.warn('Time-limited access, '+it.label+': '+d.name+' '+shortPort(x.m.port)+' already has the ACL '+exist+' in. The time-range '+tr+' was written; add "'+rules[rules.length-2]+'" and "'+rules[rules.length-1]+'" at the top of '+exist+' by hand.',d.name); return; }
+      A(K,'ip access-list extended '+nm,why); rules.forEach(function(r){ A(K,' '+r); }); A(K,' permit ip any any'); A(K,' exit'); A(K,'interface '+ifn); A(K,' ip access-group '+nm+' in'); A(K,' exit');
+      K.ver.push('show clock','show time-range','show access-lists '+nm); }); }
   function noNet(K,d){ var L=NN[d.id]; if(!L) return; var asa=d.type==='fw';
     /* allowed: our own networks (private ranges, plus any inside subnet that uses public addresses, e.g. no NAT) and multicast; the ISP link is the Internet side */
     function priv(k){ var n=ip2n(k.split('/')[0]); return n!==null&&(((n>>>24)===10)||((n>>>20)===((172<<4)|1))||((n>>>16)===((192<<8)|168))); }
@@ -821,7 +854,7 @@ function generate(C){
     if(String(cfg.spanSrc||'').trim()&&String(cfg.spanDst||'').trim()){ A(K,'monitor session 1 source interface '+expandPort(cfg.spanSrc)); A(K,'monitor session 1 destination interface '+expandPort(cfg.spanDst)); K.ver.push('show monitor session 1'); }
     if(isL3){ dhcpPools(K,d); routes(K,d); }
     if(t3){ t3.post.forEach(function(l){A(K,l);}); K.part2=t3.part2; K.ver=K.ver.concat(t3.ver); if(t3.any&&!isL3&&!memOf(d,['mgmt']).length&&t3.flows.length) C.warn(d.name+' has no IP address. Give it a management VLAN and IP (right-click it) so it can reach the server.',d.name); }
-    noNet(K,d); acls(K,d); extraLines(K,d); A(K,'end'); if(st.opts.save) A(K,'copy running-config startup-config');
+    timeWin(K,d); noNet(K,d); acls(K,d); extraLines(K,d); A(K,'end'); if(st.opts.save) A(K,'copy running-config startup-config');
     if(trunks.length) K.ver.unshift('show interfaces trunk'); if(stp) K.ver.push('show spanning-tree vlan '+(pvl[0]||own[0]||'1')); if(hsrpSegs.length) K.ver.push('show standby brief'); if(routes3) K.ver.unshift('show ip interface brief'); if(rs.length||vl.length) K.ver.unshift('show vlan brief');
     if(transit){ K.ver.push('show interfaces status'); }
     K.ver=uniq(K.ver); return K; }
@@ -891,7 +924,7 @@ function generate(C){
       K.ver.push('show ip nat translations'); }
     routes(K,d);
     if(t3){ t3.post.forEach(function(l){A(K,l);}); K.part2=t3.part2; K.ver=K.ver.concat(t3.ver); }
-    noNet(K,d); acls(K,d); extraLines(K,d); A(K,'end'); if(st.opts.save) A(K,'copy running-config startup-config'); K.ver.unshift('show ip interface brief'); K.ver=uniq(K.ver); return K; }
+    timeWin(K,d); noNet(K,d); acls(K,d); extraLines(K,d); A(K,'end'); if(st.opts.save) A(K,'copy running-config startup-config'); K.ver.unshift('show ip interface brief'); K.ver=uniq(K.ver); return K; }
 
   /* ---- firewall ---- */
   function genFw(F){ var K=Cfg(F), cfg=F.cfg, zl=C.zlist(F).slice(), x=FX[F.id], r=C.rt[F.id], isEdge=C.edges.indexOf(F)>=0, A0=C.A; K.role='firewall';
@@ -1000,6 +1033,10 @@ function addrTable(C){ var rows=[];
 /* ===== "Explain to the examiner": plain sentences built from the lines that will be pasted ===== */
 function sayList(configs,CC){ var out=[], seen={};
   function add(t,d,s){ var k=t+'|'+d+'|'+s; if(seen[k]) return; seen[k]=1; out.push({t:t,d:d,s:s}); }
+  /* Time-limited access */
+  configs.forEach(function(K){ var trs={}, cur=null; K.L.forEach(function(o){ var m; if((m=o.s.match(/^time-range (\S+)/))){ cur=m[1]; return; } if(cur&&(m=o.s.match(/^\s+periodic (\S+) (\S+) to (\S+)/))){ trs[cur]=m[1]+' '+m[2]+' to '+m[3]; cur=null; } });
+    var inL=null; K.L.forEach(function(o){ var m; if((m=o.s.match(/^ip access-list extended (\S+)/))){ inL=m[1]; return; } if(/^\S/.test(o.s)) inL=null;
+      if(inL&&(m=o.s.match(/^\s+(?:\d+\s+)?permit ip (\S+ \S+|host \S+) (\S+ \S+|host \S+|any) time-range (\S+)/))) add('Time-limited access',K.name,'Access list '+inL+' on '+K.name+': '+nnWho(m[1])+' may reach '+(m[2]==='any'?'the Internet':nnWho(m[2]))+' only '+(trs[m[3]]||'in time-range '+m[3])+' (time-range '+m[3]+', '+K.name+'\'s clock, SGT). Outside that window the next line denies it. Show it: show clock, show time-range (active / inactive), show access-lists '+inL+'.'); }); });
   /* No Internet ACLs (own list, or lines merged into an existing list) */
   function nnWho(x){ x=String(x).replace(/^host /,''); var m=x.match(/^(\S+) (\S+)$/); if(!m) return x; var q=m[2].split('.').map(Number), wc=q[0]<128&&q[0]!==255?true:(q[0]===0); var bits=q.reduce(function(a,o){ var c=0; for(var b=o;b;b>>=1) c+=b&1; return a+c; },0); return m[1]+'/'+(wc?32-bits:bits); }
   configs.forEach(function(K){ var inL=null; K.L.forEach(function(o){ var l=o.s, m;
@@ -1182,6 +1219,7 @@ function demo(C,configs){ var st=C.st, s1=[], s2=[], proofs=[], hints=[];
       if(d.cfg.smurf) proofs.push({dev:K.name,what:'Smurf attack',cmd:'show ip interface <inside port> | include irected',expect:'Directed broadcast forwarding is disabled',atk:'sudo timeout 10 hping3 -1 --flood -a <victim IP> <subnet broadcast address>',after:'The victim receives no flood of echo replies (Wireshark on the victim: no burst of ICMP replies).',ws:'icmp.type==0'}); }
     var tn=d.cfg.t3; if(tn&&tn.ntp&&tn.ntp.mode&&tn.ntp.mode!=='off') proofs.push({dev:K.name,what:'NTP'+(tn.ntp.auth?' with authentication':''),cmd:'show ntp status',expect:'Clock is synchronized, with a stratum one higher than its server. show ntp associations: a * in front of the server'+(d.type==='fw'?'. On the firewall the * can lag a few minutes behind the status line: it jumps its clock first (seen on rack 1D).':'. Allow 1 to 3 minutes after pasting.'),atk:'',after:'',ws:'ntp'});
     var t=d.cfg.t3; if(t&&t.aaa&&t.aaa.on) proofs.push({dev:K.name,what:'AAA ('+(t.aaa.srv==='rad'?'RADIUS':t.aaa.srv==='both'?'TACACS+ then RADIUS':'TACACS+')+', '+(t.aaa.scope==='con'?'console':t.aaa.scope==='vty'?'vty':'console + vty')+')',cmd:d.type==='fw'?'show aaa-server':'test aaa group '+(t.aaa.srv==='rad'?'radius':'tacacs+')+' <server user> <password> new-code',expect:'User successfully authenticated. Then log out and log in on the '+(t.aaa.scope==='vty'?'SSH session':'console')+' with the server user'}); });
+  configs.forEach(function(K){ var tl=null; K.L.forEach(function(o){ var m; if(!tl&&(m=o.s.match(/^ip access-list extended (TIME-\S+)/))) tl=m[1]; }); if(tl) proofs.push({dev:K.name,what:'Time-limited access',cmd:'show time-range',expect:'the time-range shows (active) inside the window, (inactive) outside; show access-lists '+tl+' counts the permit line inside the window',atk:'From a PC of that VLAN: ping the allowed host (works only inside the window)'}); });
   configs.forEach(function(K){ var nm=null, who=null; K.L.forEach(function(o){ var m; if(o.auto&&/^No Internet/.test(o.auto)){ m=o.s.match(/^(?:ip access-list extended |access-list )(\S+)/); if(m) nm=m[1]; } if(nm&&!who&&(m=o.s.match(/deny ip (\S+(?: \S+)?) any$/))) who=m[1]; });
     if(nm) proofs.push({dev:K.name,what:'No Internet'+(who?' ('+(function(x){ x=String(x).replace(/^host /,''); var m=x.match(/^(\S+) (\S+)$/); if(!m) return x; var q=m[2].split('.').map(Number), bits=q.reduce(function(a,o){ var c=0; for(var b=o;b;b>>=1) c+=b&1; return a+c; },0); return m[1]+'/'+(q[0]===255?bits:32-bits); })(who)+')':''),cmd:(K.type==='fw'?'show access-list ':'show access-lists ')+nm,expect:'the deny line counts packets from that subnet to public addresses; the permits for private networks keep working',atk:'From that PC: ping 8.8.8.8 (fails) and ping the other PC (works)'}); });
   if(C.segs.some(function(s){return s.dhcp;})&&st.devices.some(function(d){return d.type==='fw';})&&C.roleIp('dhcp').length) hints.push('If PCs get no lease through the firewall: on the L3 switch run debug ip dhcp server packet, and on the firewall run show conn. The relay sends from the SVI address, so the server needs a gateway (the firewall interface) to answer it.');
@@ -1609,6 +1647,15 @@ function detect(st,raw){ var acts=[], hints=[], t=String(raw||'').replace(/[–�
       hints.push(h.name+' must not reach the Internet: tick "No Internet for this VLAN" on its port range by hand.'); });
     var on=/\bonly\s+(?:[A-Za-z][\w-]*\d[\w-]*|[A-Za-z]+-[A-Za-z0-9][\w-]*|(?:PCs?|hosts?|users?)\s+in\s+VLAN\s*\d+)\s+(?:can|may|is\s+allowed\s+to|are\s+allowed\s+to)\s+(?:access|reach|use|browse)\s+(?:the\s+)?internet\b/i.exec(t);
     if(on) hints.push('"Only … can access the Internet": tick "No Internet" on the port ranges of the other PCs.'); })();
+  /* "PCs in VLAN 20 may reach PC-S only on weekdays from 08:00 to 18:00" -> Time-limited access on VLAN 20's port ranges */
+  t.split(/(?<=\.)\s+/).forEach(function(se){ if(!/\bonly\b/i.test(se)) return; var vm=se.match(/\bVLAN\s*(\d+)/i), tm=se.match(/(\d{1,2}[:.]?\d{2})\s*(?:to|-|until|and|till)\s*(\d{1,2}[:.]?\d{2})/i), dm=se.match(/\b(weekdays?|monday\s+to\s+friday|mon(?:day)?\s*-\s*fri(?:day)?|weekends?|saturday\s+and\s+sunday|daily|every\s+day)\b/i);
+    if(!vm||!tm||!dm) return; var days=/week\s*end|saturday/i.test(dm[1])?'weekend':/daily|every/i.test(dm[1])?'daily':'weekdays';
+    var am=se.match(/\b(?:reach|access|connect\s+to|use)\s+(?:the\s+)?([A-Za-z][\w-]*|\d+\.\d+\.\d+\.\d+(?:\/\d+)?)/i), dst=''; if(am&&!/^internet$/i.test(am[1])){ var dv=devByName(st,am[1]); dst=dv?dv.name:(ip2n(am[1].split('/')[0])!==null?am[1]:''); if(!dst) return; }
+    var fx=function(x){ x=x.replace('.',':'); return /:/.test(x)?x:x.slice(0,-2)+':'+x.slice(-2); }, f=fx(tm[1]), to=fx(tm[2]), any=false;
+    st.devices.forEach(function(sw){ if(!isSwitch(sw)) return; (sw.cfg.ranges||[]).forEach(function(r){ if(String(r.vlan)!==vm[1]) return; any=true; r.tw=r.tw||{};
+      if(r.tw.on&&r.tw.dst===dst&&r.tw.days===days&&r.tw.from===f&&r.tw.to===to){ acts.push({label:sw.name+' / VLAN '+vm[1]+' → Time-limited access (already set)',undo:null}); return; }
+      var old=JSON.parse(JSON.stringify(r.tw)); r.tw={on:true,dst:dst,days:days,from:f,to:to}; acts.push({label:sw.name+' / VLAN '+vm[1]+' → Time-limited access to '+(dst||'the Internet')+', '+days+' '+f+'-'+to,undo:function(){ r.tw=old; }}); }); });
+    if(!any) hints.push('Time-limited access for VLAN '+vm[1]+': add its port range first, then press Detect again.'); });
   /* the recovery sentence covers every switch this question puts a defence on */
   var rvAll=t.match(/recover\w*(?:\s+(?:automatically|by\s+itself|itself|on\s+its\s+own|again))?\s+(?:after|in|within)\s+\d+\s*(?:s\b|sec|seconds)/gi)||[];
   if(rv&&rvAll.length===1&&!/manual/i.test(t)) Object.keys(defSw).forEach(function(k){ var dz=defSw[k]; if(String(dz.cfg.errSec||'')!==String(rv[1])) tick(dz.cfg,'errSec',String(rv[1]),dz.name+': auto-recover after '+rv[1]+' s'); });

@@ -110,6 +110,39 @@ function generate(C){
       s.rm.forEach(function(m){ (NN[m.d.id]=NN[m.d.id]||[]).push({m:m,s:s,srcs:srcs,label:label}); }); });
     Object.keys(vs).forEach(function(v){ C.warn('No Internet for VLAN '+v+': that VLAN has no subnet or gateway yet, so nothing was written.'); });
     st.devices.forEach(function(d){ if(isHost(d)&&d.cfg&&d.cfg.noNet&&!hostDone[d.id]) C.warn(d.name+': "No Internet" is ticked but the PC is not cabled into a subnet yet.',d.name); }); })();
+
+  /* Time-limited access (Lab 2.1 time-based ACL): a VLAN may reach a host / subnet (or the Internet) only on set days and hours.
+     With a destination: the ACL goes in on the port of the destination's router that faces the VLAN (that router's clock decides).
+     Without one (the Internet): on the VLAN's own gateway, like No Internet. */
+  var TW={}, twClock={};
+  (function(){ function tnorm(x){ x=String(x||'').trim().replace('.',':'); var m=x.match(/^(\d{1,2}):?(\d{2})$/); return m&&+m[1]<24&&+m[2]<60?(+m[1])+':'+m[2]:null; }
+    st.devices.forEach(function(sw){ (sw.cfg.ranges||[]).forEach(function(r){ var w=r.tw, v=String(r.vlan||'').trim(); if(!w||!w.on||!v) return;
+      var seg=C.segs.filter(function(s){ return s.kind==='vlan'&&String(s.vlan)===v&&s.net; })[0]; if(!seg){ C.warn('Time-limited access for VLAN '+v+': that VLAN has no subnet yet.'); return; }
+      var f=tnorm(w.from), t=tnorm(w.to), days=/^(weekdays|weekend|daily)$/.test(w.days)?w.days:'weekdays'; if(!f||!t){ C.warn('Time-limited access for VLAN '+v+': type the times as hh:mm (e.g. 08:00 and 18:00).'); return; }
+      var key=v+'|'+(w.dst||'')+'|'+days+'|'+f+'|'+t; if(TW['#'+key]) return; TW['#'+key]=1;
+      var src=seg.net.key, dstTxt=String(w.dst||'').trim(), dst=null, dn=null;
+      if(dstTxt){ var dd=devByName(st,dstTxt); if(dd){ var ipd=C.devIp(dd); if(ipd){ dst=ipd+'/32'; dn=ip2n(ipd); } } else { var cc=parseCidr(dstTxt); if(cc){ dst=cc.key; dn=cc.netn; } else if(ip2n(dstTxt)!==null){ dst=dstTxt+'/32'; dn=ip2n(dstTxt); } }
+        if(!dst){ C.warn('Time-limited access for VLAN '+v+': "'+dstTxt+'" is not a device with an address or an IP / subnet.'); return; } }
+      var item={v:v,src:src,dst:dst,days:days,from:f,to:t,label:'VLAN '+v+(dst?' to '+(dd?dd.name+' ('+dst.replace('/32','')+')':dst):' to the Internet')};
+      var places=[];
+      if(dst){ var dseg=C.segs.filter(function(s){ return s.net&&dn>=s.net.netn&&dn<=s.net.bcn; })[0];
+        var gws=dseg?dseg.rm.filter(function(m){ return m.d.type==='router'||m.d.type==='l3sw'; }):[];
+        if(!gws.length){ C.warn('Time-limited access for '+item.label+': no router or L3 switch is the gateway of the destination (a firewall here?). Add the time-range lines by hand.'); return; }
+        gws.forEach(function(g){ var lk=C.lookup(g.d.id,seg.net.netn); if(lk&&lk.my&&!places.some(function(p){return p.m===lk.my;})) places.push({m:lk.my}); }); }
+      else seg.rm.filter(function(m){ return m.d.type==='router'||m.d.type==='l3sw'; }).forEach(function(m){ places.push({m:m}); });
+      if(!places.length){ C.warn('Time-limited access for '+item.label+': no place found for the ACL.'); return; }
+      places.forEach(function(p){ (TW[p.m.d.id]=TW[p.m.d.id]||[]).push({m:p.m,it:item}); twClock[p.m.d.id]=1; }); }); }); })();
+  function timeWin(K,d){ var L=TW[d.id]; if(!L) return; var n=0;
+    A(K,'clock timezone SGT 8 0','Time ranges follow this device\'s own clock: local time (SGT), and check show clock before the demo');
+    L.forEach(function(x){ var it=x.it, ifn=expandPort(x.m.port), tr='TR-VLAN'+it.v+(n?'-'+n:''), nm='TIME-VLAN'+it.v+(n?'-'+n:''); n++;
+      var rules=[]; if(!it.dst){ ['10.0.0.0/8','172.16.0.0/12','192.168.0.0/16','224.0.0.0/4'].forEach(function(p){ rules.push(aclRule('permit ip '+it.src+' '+p,false,false)); }); }
+      var dstS=it.dst||'any'; rules.push(aclRule('permit ip '+it.src+' '+dstS,false,false)+' time-range '+tr); rules.push(aclRule('deny ip '+it.src+' '+dstS,false,false));
+      var why='Time-limited access, '+it.label+': '+it.days+' '+it.from+' to '+it.to+' only (time-range '+tr+'), checked against '+d.name+'\'s clock';
+      A(K,'time-range '+tr,why); A(K,' periodic '+it.days+' '+it.from+' to '+it.to); A(K,' exit');
+      var exist=null, cur=null; K.L.forEach(function(o){ var s=o.s, mm; if(/^interface /.test(s)){ cur=s.slice(10).trim(); return; } if(!/^\s/.test(s)) cur=null; if(cur===ifn&&(mm=s.match(/^\s+ip access-group (\S+) in\s*$/))) exist=mm[1]; });
+      if(exist){ C.warn('Time-limited access, '+it.label+': '+d.name+' '+shortPort(x.m.port)+' already has the ACL '+exist+' in. The time-range '+tr+' was written; add "'+rules[rules.length-2]+'" and "'+rules[rules.length-1]+'" at the top of '+exist+' by hand.',d.name); return; }
+      A(K,'ip access-list extended '+nm,why); rules.forEach(function(r){ A(K,' '+r); }); A(K,' permit ip any any'); A(K,' exit'); A(K,'interface '+ifn); A(K,' ip access-group '+nm+' in'); A(K,' exit');
+      K.ver.push('show clock','show time-range','show access-lists '+nm); }); }
   function noNet(K,d){ var L=NN[d.id]; if(!L) return; var asa=d.type==='fw';
     /* allowed: our own networks (private ranges, plus any inside subnet that uses public addresses, e.g. no NAT) and multicast; the ISP link is the Internet side */
     function priv(k){ var n=ip2n(k.split('/')[0]); return n!==null&&(((n>>>24)===10)||((n>>>20)===((172<<4)|1))||((n>>>16)===((192<<8)|168))); }
@@ -254,7 +287,7 @@ function generate(C){
     if(String(cfg.spanSrc||'').trim()&&String(cfg.spanDst||'').trim()){ A(K,'monitor session 1 source interface '+expandPort(cfg.spanSrc)); A(K,'monitor session 1 destination interface '+expandPort(cfg.spanDst)); K.ver.push('show monitor session 1'); }
     if(isL3){ dhcpPools(K,d); routes(K,d); }
     if(t3){ t3.post.forEach(function(l){A(K,l);}); K.part2=t3.part2; K.ver=K.ver.concat(t3.ver); if(t3.any&&!isL3&&!memOf(d,['mgmt']).length&&t3.flows.length) C.warn(d.name+' has no IP address. Give it a management VLAN and IP (right-click it) so it can reach the server.',d.name); }
-    noNet(K,d); acls(K,d); extraLines(K,d); A(K,'end'); if(st.opts.save) A(K,'copy running-config startup-config');
+    timeWin(K,d); noNet(K,d); acls(K,d); extraLines(K,d); A(K,'end'); if(st.opts.save) A(K,'copy running-config startup-config');
     if(trunks.length) K.ver.unshift('show interfaces trunk'); if(stp) K.ver.push('show spanning-tree vlan '+(pvl[0]||own[0]||'1')); if(hsrpSegs.length) K.ver.push('show standby brief'); if(routes3) K.ver.unshift('show ip interface brief'); if(rs.length||vl.length) K.ver.unshift('show vlan brief');
     if(transit){ K.ver.push('show interfaces status'); }
     K.ver=uniq(K.ver); return K; }
@@ -324,7 +357,7 @@ function generate(C){
       K.ver.push('show ip nat translations'); }
     routes(K,d);
     if(t3){ t3.post.forEach(function(l){A(K,l);}); K.part2=t3.part2; K.ver=K.ver.concat(t3.ver); }
-    noNet(K,d); acls(K,d); extraLines(K,d); A(K,'end'); if(st.opts.save) A(K,'copy running-config startup-config'); K.ver.unshift('show ip interface brief'); K.ver=uniq(K.ver); return K; }
+    timeWin(K,d); noNet(K,d); acls(K,d); extraLines(K,d); A(K,'end'); if(st.opts.save) A(K,'copy running-config startup-config'); K.ver.unshift('show ip interface brief'); K.ver=uniq(K.ver); return K; }
 
   /* ---- firewall ---- */
   function genFw(F){ var K=Cfg(F), cfg=F.cfg, zl=C.zlist(F).slice(), x=FX[F.id], r=C.rt[F.id], isEdge=C.edges.indexOf(F)>=0, A0=C.A; K.role='firewall';

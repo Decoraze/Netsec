@@ -335,7 +335,8 @@ function analyse(st){
     var pr=anyGiven?pr1:pr0;
     todo.sort(function(a,b){ return (pr[cls(a)]-pr[cls(b)])||nameSort(a.d,b.d)||portSort(a.port,b.port); });
     /* a fixed host's row names its gateway: the first router / firewall / L3 port of the subnet that is still "suitable" takes that address */
-    var hgw=null; s.members.forEach(function(m){ if(hgw||m.kind!=='host') return; var g=st.addr[m.key]||{}, gn=ip2n(g.gw); if(gn!==null&&gn>net.netn&&gn<net.bcn&&!used[gn]) hgw={n:gn,h:m.d.name}; });
+    var rtm=s.members.filter(function(m){ return m.kind==='l3'||m.kind==='routed'||m.kind==='svi'; }), lone=rtm.length===1&&(rtm[0].d.type==='router'||rtm[0].d.type==='fw');
+    var hgw=null; if(lone) s.members.forEach(function(m){ if(hgw||m.kind!=='host') return; var g=st.addr[m.key]||{}, gn=ip2n(g.gw); if(gn!==null&&gn>net.netn&&gn<net.bcn&&!used[gn]) hgw={n:gn,h:m.d.name}; });
     todo.forEach(function(m){ if(hgw&&m.kind!=='host'&&m.kind!=='isp'&&m.kind!=='mgmt'){ used[hgw.n]=1; setIp(m,hgw.n,'auto','the gateway '+hgw.h+'\'s row gives'); hgw=null; return; } if(m.kind==='host'&&hostMode(m.d,s)==='dhcp'){ C.ip[m.key]={ip:null,dhcp:true,p:net.p,mask:net.mask,src:'auto',rule:'DHCP client',seg:s}; return; }
       var n=free(); if(n===null){ warn('No free address left in '+net.key+' for '+m.d.name+'.'); return; }
       var two=(s.members.length===2&&net.p===30), rule=anyGiven?(two?'/30 link: the other usable address':(n===net.netn+1?'first usable (gateway for the hosts)':'next free address on the shared segment')):(n===net.netn+1?'first usable':'next free address');

@@ -396,7 +396,7 @@ function suggestions(C,configs,st){ var out=[], dis=st.dismissed||{}, idx={}, QT
   (st.qHist||[]).concat([st.question]).forEach(function(t){ t=String(t||'').trim(); if(t&&QT.indexOf(t)<0) QT.push(t); }); var q=QT.join('\n');
   st.devices.forEach(function(d,i){ idx[d.id]=i; });
   function add(id,title,text,apply){ if(dis[id]) return; out.push({id:id,title:title,text:text,apply:apply}); }
-  var wantsStatic=/\bstatic (?:and default )?routes?\b|\bstatic routing\b/i.test(q), saysOspf=/\bOSPF/i.test(q), saysPull=/cable[^.]{0,80}(?:disconnect|pull|remov|unplug)|(?:disconnect|pull|remov|unplug)[^.]{0,40}cable/i.test(q);
+  var wantsStatic=/\bstatic (?:and default )?routes?\b|\bstatic routing\b/i.test(q)&&!/\b(?:no|not|without|never)\b[^.]{0,25}\bstatic (?:and default )?rout/i.test(q), saysOspf=/\bOSPF/i.test(q)&&!/\b(?:no|not|without|never)\b[^.]{0,15}\bOSPF|\bOSPF\b[^.]{0,12}\b(?:is|are|must|should|shall|may)\s+not\b/i.test(q), saysPull=/cable[^.]{0,80}(?:disconnect|pull|remov|unplug)|(?:disconnect|pull|remov|unplug)[^.]{0,40}cable/i.test(q);
   var nRt=configs.filter(function(K){ return K.type==='router'||K.type==='l3sw'; }).length;
   /* 0. the question names the routing */
   if(saysOspf&&!st.opts.ospf&&nRt>=2) add('qOspf','Turn OSPF on?','The question mentions OSPF, but OSPF is off (the tool is using static routes). Apply turns on OSPF area 0 on the routers and L3 switches.',[['opts.ospf',true]]);
@@ -412,7 +412,7 @@ function suggestions(C,configs,st){ var out=[], dis=st.dismissed||{}, idx={}, QT
     QL=[]; QT.forEach(function(t){ var c2=JSON.parse(JSON.stringify(cl)), r=detect(c2,t); QL=QL.concat(r.acts.map(function(a){return a.label;}),r.hints); }); return QL; }
   function asks(re,vlan){ return qLines().some(function(L){ if(!re.test(L)) return false; if(vlan==null) return true; var m=L.match(/ VLAN (\d+)/); return !m||String(m[1])===String(vlan); }); }
   /* plain keyword guard: any of these words in the question counts as asking, even if the reader did not tick it */
-  var KW={starv:/starv|exhaust/i,rogue:/rogue|dhcp spoof/i,dai:/\bARP\b/i,ipsg:/\bIP (?:address )?spoof|source guard|IPSG/i,ipsgm:/MAC (?:address )?spoof|IP \+ MAC|IP and MAC/i,mac:/MAC (?:address )?flood|\bCAM\b|MAC (?:address )?table (?:overflow|flood)/i,dtp:/switch spoof|\bDTP\b|VLAN hopping|trunk negotiat/i,bpdu:/\bSTP\b|spanning|BPDU|root bridge|root guard/i,
+  var KW={starv:/starv|exhaust|snooping|rate[- ]limit/i,rogue:/rogue|dhcp spoof|unauthori[sz]ed|fake|illegitimate|snooping/i,dai:/\bARP\b|\bDAI\b|arp inspection/i,ipsg:/\bIP (?:address )?spoof|source guard|IPSG|ip verify/i,ipsgm:/MAC (?:address )?spoof|IP \+ MAC|IP and MAC|source guard|IPSG/i,mac:/MAC (?:address )?flood|\bCAM\b|MAC (?:address )?table (?:overflow|flood)|port[- ]security|maximum (?:of )?\d+ MAC/i,dtp:/switch spoof|\bDTP\b|VLAN hopping|trunk(?:ing)? negotiat|dynamic trunking|nonegotiate/i,bpdu:/\bSTP\b|spanning|BPDU|root bridge|root guard|portfast/i,
     scan:/scan|sweep|reconnaiss/i,edgeIn:/scan|sweep|reconnaiss/i,syn:/\bSYN\b/i,slow:/slowloris|slow (?:http|read|post)/i,antiSpoof:/spoof/i,bogonIn:/bogon|spoof/i,smurf:/smurf|directed broadcast/i,dtag:/double[- ]?tag|VLAN hopping|native VLAN/i};
   function kw(k){ return KW[k]?KW[k].test(q):false; }
   /* only judge a tick against text that is a real security section and names that device: Detect is often pressed on one sentence (e.g. the NAT one) */
@@ -426,8 +426,12 @@ function suggestions(C,configs,st){ var out=[], dis=st.dismissed||{}, idx={}, QT
       Object.keys(DV).forEach(function(k){ if(!nmd||!d.cfg[k]||kw(k)||asks(DV[k][1])) return; add('unaskd:'+d.id+':'+k,'Untick '+DV[k][0]+' on '+d.name+'?','The question text does not seem to ask for '+DV[k][0]+'. Unasked defences can cost marks. Keep it if the paper asks for it in other words.',[['devices.'+idx[d.id]+'.cfg.'+k,false]]); }); });
   }
   /* 4. NTP authentication when the NTP text gives no key */
-  if(/\bntp\b|\bclock\b|time source/i.test(q)&&!/\bkey\b|authenticat/i.test(q)){ var na=[]; st.devices.forEach(function(d){ var t=d.cfg.t3&&d.cfg.t3.ntp; if(t&&t.mode&&t.mode!=='off'&&t.auth) na.push(d); });
+  if(/\bntp\b|\bclock\b|time source/i.test(q)&&!/\bkey\b|authenticat|\bmd5\b|password|secret/i.test(q)){ var na=[]; st.devices.forEach(function(d){ var t=d.cfg.t3&&d.cfg.t3.ntp; if(t&&t.mode&&t.mode!=='off'&&t.auth) na.push(d); });
       if(na.length) add('ntpNoKey','Untick NTP "Authenticated"?','NTP is on with a key on '+na.map(function(d){return d.name;}).join(', ')+', but the question gives no key and does not ask for authentication. The key lines would be unasked.',na.map(function(d){ return ['devices.'+idx[d.id]+'.cfg.t3.ntp.auth',false]; })); }
+  /* 6. a VLAN turned static by one fixed PC's table row, while a DHCP server is set */
+  var hasDhcpSrv=st.devices.some(function(d){ return (d.cfg&&d.cfg.dhcpServer)||(d.cfg&&d.cfg.roles&&d.cfg.roles.dhcp); });
+  Object.keys(st.vlans||{}).forEach(function(v){ var vi=st.vlans[v]||{}; if(vi.mode!=='static'||!vi.byPc||!hasDhcpSrv) return; var pc=st.devices.filter(function(d){return d.id===vi.byPc;})[0]; if(!pc) return;
+    add('vstat:'+v,'VLAN '+v+' back to DHCP?','VLAN '+v+' has no DHCP pool or relay because '+pc.name+'\'s table row gives it a fixed address. If the other PCs in VLAN '+v+' get their address by DHCP, set it back to DHCP ('+pc.name+' keeps its fixed address; keep it out of the pool in the grid).',[['vlans.'+v+'.mode','dhcp'],['vlans.'+v+'.byPc',null]]); });
   /* 5. DHCP defences on a VLAN whose PCs use fixed addresses */
   st.devices.forEach(function(d){ (d.cfg.ranges||[]).forEach(function(r,j){ if(!r.d||!(r.d.starv||r.d.rogue)) return; if(!(C.vlanStatic?C.vlanStatic(r.vlan):((st.vlans||{})[r.vlan]||{}).mode==='static')) return;
     if(q&&((r.d.starv&&asks(/DHCP starvation/,r.vlan))||(r.d.rogue&&asks(/Rogue DHCP/,r.vlan)))&&qLines().some(function(L){ return new RegExp(' VLAN '+r.vlan+'\\b').test(L); })) return;

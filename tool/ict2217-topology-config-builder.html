@@ -653,7 +653,8 @@ function analyse(st){
     var pr=anyGiven?pr1:pr0;
     todo.sort(function(a,b){ return (pr[cls(a)]-pr[cls(b)])||nameSort(a.d,b.d)||portSort(a.port,b.port); });
     /* a fixed host's row names its gateway: the first router / firewall / L3 port of the subnet that is still "suitable" takes that address */
-    var hgw=null; s.members.forEach(function(m){ if(hgw||m.kind!=='host') return; var g=st.addr[m.key]||{}, gn=ip2n(g.gw); if(gn!==null&&gn>net.netn&&gn<net.bcn&&!used[gn]) hgw={n:gn,h:m.d.name}; });
+    var rtm=s.members.filter(function(m){ return m.kind==='l3'||m.kind==='routed'||m.kind==='svi'; }), lone=rtm.length===1&&(rtm[0].d.type==='router'||rtm[0].d.type==='fw');
+    var hgw=null; if(lone) s.members.forEach(function(m){ if(hgw||m.kind!=='host') return; var g=st.addr[m.key]||{}, gn=ip2n(g.gw); if(gn!==null&&gn>net.netn&&gn<net.bcn&&!used[gn]) hgw={n:gn,h:m.d.name}; });
     todo.forEach(function(m){ if(hgw&&m.kind!=='host'&&m.kind!=='isp'&&m.kind!=='mgmt'){ used[hgw.n]=1; setIp(m,hgw.n,'auto','the gateway '+hgw.h+'\'s row gives'); hgw=null; return; } if(m.kind==='host'&&hostMode(m.d,s)==='dhcp'){ C.ip[m.key]={ip:null,dhcp:true,p:net.p,mask:net.mask,src:'auto',rule:'DHCP client',seg:s}; return; }
       var n=free(); if(n===null){ warn('No free address left in '+net.key+' for '+m.d.name+'.'); return; }
       var two=(s.members.length===2&&net.p===30), rule=anyGiven?(two?'/30 link: the other usable address':(n===net.netn+1?'first usable (gateway for the hosts)':'next free address on the shared segment')):(n===net.netn+1?'first usable':'next free address');
@@ -993,7 +994,10 @@ function generate(C){
     Object.keys(vs).forEach(function(v){ C.warn('No Internet for VLAN '+v+': that VLAN has no subnet or gateway yet, so nothing was written.'); });
     st.devices.forEach(function(d){ if(isHost(d)&&d.cfg&&d.cfg.noNet&&!hostDone[d.id]) C.warn(d.name+': "No Internet" is ticked but the PC is not cabled into a subnet yet.',d.name); }); })();
   function noNet(K,d){ var L=NN[d.id]; if(!L) return; var asa=d.type==='fw';
-    function rulesFor(srcs){ var r=[]; srcs.forEach(function(src){ ['10.0.0.0/8','172.16.0.0/12','192.168.0.0/16','224.0.0.0/4'].forEach(function(dst){ r.push(aclRule('permit ip '+src+' '+dst,asa,false)); }); }); srcs.forEach(function(src){ r.push(aclRule('deny ip '+src+' any',asa,false)); }); return r; }
+    /* allowed: our own networks (private ranges, plus any inside subnet that uses public addresses, e.g. no NAT) and multicast; the ISP link is the Internet side */
+    function priv(k){ var n=ip2n(k.split('/')[0]); return n!==null&&(((n>>>24)===10)||((n>>>20)===((172<<4)|1))||((n>>>16)===((192<<8)|168))); }
+    var wanN=[], pubIn=[]; C.segs.forEach(function(s0){ if(!s0.net) return; if(s0.kind==='wan'){ if(wanN.indexOf(s0.net.key)<0) wanN.push(s0.net.key); } else if(!priv(s0.net.key)&&pubIn.indexOf(s0.net.key)<0) pubIn.push(s0.net.key); });
+    function rulesFor(srcs){ var r=[]; srcs.forEach(function(src){ wanN.forEach(function(w){ r.push(aclRule('deny ip '+src+' '+w,asa,false)); }); ['10.0.0.0/8','172.16.0.0/12','192.168.0.0/16'].concat(pubIn,['224.0.0.0/4']).forEach(function(dst){ r.push(aclRule('permit ip '+src+' '+dst,asa,false)); }); }); srcs.forEach(function(src){ r.push(aclRule('deny ip '+src+' any',asa,false)); }); return r; }
     if(asa){ /* firewall: filter on the way OUT of the outside zone, so the security levels between the other zones stay as they are */
       var srcs=[], labels=[]; L.forEach(function(x){ x.srcs.forEach(function(s0){ if(srcs.indexOf(s0)<0) srcs.push(s0); }); if(labels.indexOf(x.label)<0) labels.push(x.label); });
       var outs=(C.zlist(d)||[]).filter(function(z){ return z.cls==='outside'||z.level===0; }); if(!outs.length){ C.warn('No Internet for '+labels.join(', ')+': '+d.name+' has no outside zone to filter on.',d.name); return; }
@@ -1007,7 +1011,8 @@ function generate(C){
     L.forEach(function(x){ var ifn=expandPort(x.m.port), rules=rulesFor(x.srcs);
       var why='No Internet for '+x.label+': '+d.name+' (its gateway) drops anything from it to a public address. Our own (private) networks and multicast stay allowed, so DHCP, HSRP, the gateway and the other PCs still work';
       var exist=null, cur=null; K.L.forEach(function(o){ var s=o.s, mm; if(/^interface /.test(s)){ cur=s.slice(10).trim(); return; } if(!/^\s/.test(s)) cur=null; if(cur===ifn&&(mm=s.match(/^\s+ip access-group (\S+) in\s*$/))) exist=mm[1]; });
-      if(exist){ /* the interface already has an ACL in: put these lines at its top instead of a second ACL */
+      if(exist&&!/^ANTI-SPOOF/i.test(exist)){ C.warn('No Internet for '+x.label+': '+d.name+' '+shortPort(x.m.port)+' already has the ACL '+exist+' in. Adding permits to it could reopen what it blocks, so nothing was written. Add the No Internet lines to '+exist+' by hand, or tick it on another gateway.',d.name); return; }
+      if(exist){ /* the interface already has ANTI-SPOOF in: put these lines at its top instead of a second ACL */
         /* free sequence numbers that all land before the list's first "permit ip" line */
         var used={}, firstIp=Infinity, inL=false, k0=0; K.L.forEach(function(o){ var s=o.s; if(/^ip access-list extended /.test(s)){ inL=(s.slice(24).trim()===exist); return; } if(!inL) return; if(!/^\s/.test(s)||/^\s*exit\s*$/.test(s)){ inL=false; return; }
           var mq=s.trim().match(/^(\d+)\s+(.*)$/), sq=mq?+mq[1]:(k0+1)*10, body=mq?mq[2]:s.trim(); k0=Math.max(k0,Math.floor(sq/10)); used[sq]=1; if(/^permit ip /.test(body)&&sq<firstIp) firstIp=sq; });
@@ -1656,7 +1661,7 @@ function suggestions(C,configs,st){ var out=[], dis=st.dismissed||{}, idx={}, QT
   (st.qHist||[]).concat([st.question]).forEach(function(t){ t=String(t||'').trim(); if(t&&QT.indexOf(t)<0) QT.push(t); }); var q=QT.join('\n');
   st.devices.forEach(function(d,i){ idx[d.id]=i; });
   function add(id,title,text,apply){ if(dis[id]) return; out.push({id:id,title:title,text:text,apply:apply}); }
-  var wantsStatic=/\bstatic (?:and default )?routes?\b|\bstatic routing\b/i.test(q), saysOspf=/\bOSPF/i.test(q), saysPull=/cable[^.]{0,80}(?:disconnect|pull|remov|unplug)|(?:disconnect|pull|remov|unplug)[^.]{0,40}cable/i.test(q);
+  var wantsStatic=/\bstatic (?:and default )?routes?\b|\bstatic routing\b/i.test(q)&&!/\b(?:no|not|without|never)\b[^.]{0,25}\bstatic (?:and default )?rout/i.test(q), saysOspf=/\bOSPF/i.test(q)&&!/\b(?:no|not|without|never)\b[^.]{0,15}\bOSPF|\bOSPF\b[^.]{0,12}\b(?:is|are|must|should|shall|may)\s+not\b/i.test(q), saysPull=/cable[^.]{0,80}(?:disconnect|pull|remov|unplug)|(?:disconnect|pull|remov|unplug)[^.]{0,40}cable/i.test(q);
   var nRt=configs.filter(function(K){ return K.type==='router'||K.type==='l3sw'; }).length;
   /* 0. the question names the routing */
   if(saysOspf&&!st.opts.ospf&&nRt>=2) add('qOspf','Turn OSPF on?','The question mentions OSPF, but OSPF is off (the tool is using static routes). Apply turns on OSPF area 0 on the routers and L3 switches.',[['opts.ospf',true]]);
@@ -1672,7 +1677,7 @@ function suggestions(C,configs,st){ var out=[], dis=st.dismissed||{}, idx={}, QT
     QL=[]; QT.forEach(function(t){ var c2=JSON.parse(JSON.stringify(cl)), r=detect(c2,t); QL=QL.concat(r.acts.map(function(a){return a.label;}),r.hints); }); return QL; }
   function asks(re,vlan){ return qLines().some(function(L){ if(!re.test(L)) return false; if(vlan==null) return true; var m=L.match(/ VLAN (\d+)/); return !m||String(m[1])===String(vlan); }); }
   /* plain keyword guard: any of these words in the question counts as asking, even if the reader did not tick it */
-  var KW={starv:/starv|exhaust/i,rogue:/rogue|dhcp spoof/i,dai:/\bARP\b/i,ipsg:/\bIP (?:address )?spoof|source guard|IPSG/i,ipsgm:/MAC (?:address )?spoof|IP \+ MAC|IP and MAC/i,mac:/MAC (?:address )?flood|\bCAM\b|MAC (?:address )?table (?:overflow|flood)/i,dtp:/switch spoof|\bDTP\b|VLAN hopping|trunk negotiat/i,bpdu:/\bSTP\b|spanning|BPDU|root bridge|root guard/i,
+  var KW={starv:/starv|exhaust|snooping|rate[- ]limit/i,rogue:/rogue|dhcp spoof|unauthori[sz]ed|fake|illegitimate|snooping/i,dai:/\bARP\b|\bDAI\b|arp inspection/i,ipsg:/\bIP (?:address )?spoof|source guard|IPSG|ip verify/i,ipsgm:/MAC (?:address )?spoof|IP \+ MAC|IP and MAC|source guard|IPSG/i,mac:/MAC (?:address )?flood|\bCAM\b|MAC (?:address )?table (?:overflow|flood)|port[- ]security|maximum (?:of )?\d+ MAC/i,dtp:/switch spoof|\bDTP\b|VLAN hopping|trunk(?:ing)? negotiat|dynamic trunking|nonegotiate/i,bpdu:/\bSTP\b|spanning|BPDU|root bridge|root guard|portfast/i,
     scan:/scan|sweep|reconnaiss/i,edgeIn:/scan|sweep|reconnaiss/i,syn:/\bSYN\b/i,slow:/slowloris|slow (?:http|read|post)/i,antiSpoof:/spoof/i,bogonIn:/bogon|spoof/i,smurf:/smurf|directed broadcast/i,dtag:/double[- ]?tag|VLAN hopping|native VLAN/i};
   function kw(k){ return KW[k]?KW[k].test(q):false; }
   /* only judge a tick against text that is a real security section and names that device: Detect is often pressed on one sentence (e.g. the NAT one) */
@@ -1686,8 +1691,12 @@ function suggestions(C,configs,st){ var out=[], dis=st.dismissed||{}, idx={}, QT
       Object.keys(DV).forEach(function(k){ if(!nmd||!d.cfg[k]||kw(k)||asks(DV[k][1])) return; add('unaskd:'+d.id+':'+k,'Untick '+DV[k][0]+' on '+d.name+'?','The question text does not seem to ask for '+DV[k][0]+'. Unasked defences can cost marks. Keep it if the paper asks for it in other words.',[['devices.'+idx[d.id]+'.cfg.'+k,false]]); }); });
   }
   /* 4. NTP authentication when the NTP text gives no key */
-  if(/\bntp\b|\bclock\b|time source/i.test(q)&&!/\bkey\b|authenticat/i.test(q)){ var na=[]; st.devices.forEach(function(d){ var t=d.cfg.t3&&d.cfg.t3.ntp; if(t&&t.mode&&t.mode!=='off'&&t.auth) na.push(d); });
+  if(/\bntp\b|\bclock\b|time source/i.test(q)&&!/\bkey\b|authenticat|\bmd5\b|password|secret/i.test(q)){ var na=[]; st.devices.forEach(function(d){ var t=d.cfg.t3&&d.cfg.t3.ntp; if(t&&t.mode&&t.mode!=='off'&&t.auth) na.push(d); });
       if(na.length) add('ntpNoKey','Untick NTP "Authenticated"?','NTP is on with a key on '+na.map(function(d){return d.name;}).join(', ')+', but the question gives no key and does not ask for authentication. The key lines would be unasked.',na.map(function(d){ return ['devices.'+idx[d.id]+'.cfg.t3.ntp.auth',false]; })); }
+  /* 6. a VLAN turned static by one fixed PC's table row, while a DHCP server is set */
+  var hasDhcpSrv=st.devices.some(function(d){ return (d.cfg&&d.cfg.dhcpServer)||(d.cfg&&d.cfg.roles&&d.cfg.roles.dhcp); });
+  Object.keys(st.vlans||{}).forEach(function(v){ var vi=st.vlans[v]||{}; if(vi.mode!=='static'||!vi.byPc||!hasDhcpSrv) return; var pc=st.devices.filter(function(d){return d.id===vi.byPc;})[0]; if(!pc) return;
+    add('vstat:'+v,'VLAN '+v+' back to DHCP?','VLAN '+v+' has no DHCP pool or relay because '+pc.name+'\'s table row gives it a fixed address. If the other PCs in VLAN '+v+' get their address by DHCP, set it back to DHCP ('+pc.name+' keeps its fixed address; keep it out of the pool in the grid).',[['vlans.'+v+'.mode','dhcp'],['vlans.'+v+'.byPc',null]]); });
   /* 5. DHCP defences on a VLAN whose PCs use fixed addresses */
   st.devices.forEach(function(d){ (d.cfg.ranges||[]).forEach(function(r,j){ if(!r.d||!(r.d.starv||r.d.rogue)) return; if(!(C.vlanStatic?C.vlanStatic(r.vlan):((st.vlans||{})[r.vlan]||{}).mode==='static')) return;
     if(q&&((r.d.starv&&asks(/DHCP starvation/,r.vlan))||(r.d.rogue&&asks(/Rogue DHCP/,r.vlan)))&&qLines().some(function(L){ return new RegExp(' VLAN '+r.vlan+'\\b').test(L); })) return;
@@ -1790,9 +1799,9 @@ function detect(st,raw){ var acts=[], hints=[], t=String(raw||'').replace(/[–�
     if(dn&&dn.cfg.t3&&dn.cfg.t3.netflow){ tick(dn.cfg,'t3.netflow.src',expandPort(pm2[1].replace(/\s/g,'')),dn.name+': NetFlow export source '+pm2[1]); } })();
 
   // NTP key number and key text: "MD5 authentication with key number 5 and key string NTP6E", "key 1 SUPERSECRET"
-  t.split(/(?<=\.)\s+/).forEach(function(se){ if(!/\bntp\b|clock|\btime\b/i.test(se)) return; var km=se.match(/\bkey\s*(?:number|id|no\.?)?\s*(\d{1,5})\b(?:,?\s+(?!and\b|with\b|for\b|on\b|to\b|is\b|as\b|the\b|string\b|text\b|md5\b|key\b)["']?([A-Za-z0-9!@#$%^&*_\-]{3,})["']?)?/i), ks=se.match(/(?:key\s+string|key\s+text|string|password)\s+(?:of\s+|is\s+)?["']?([A-Za-z0-9!@#$%^&*_\-]{3,})["']?/i);
+  t.split(/(?<=\.)\s+/).forEach(function(se){ if(!/\bntp\b|clock|\btime\b/i.test(se)) return; var km=se.match(/\bkey\s*(?:number|id|no\.?)?\s*(\d{1,5})\b(?:,?\s+(?!and\b|with\b|for\b|on\b|to\b|is\b|as\b|the\b|string\b|text\b|md5\b|key\b|named\b|called\b|on\b|between\b|must\b|should\b)["']?([A-Za-z0-9!@#$%^&*_\-]{3,})["']?)?/i), ks=se.match(/(?:key\s+string|key\s+text|string|password|named|called)\s+(?:of\s+|is\s+)?["']?([A-Za-z0-9!@#$%^&*_\-]{3,})["']?/i);
     if(km&&String(st.secrets.ntpKeyId||'1')!==km[1]){ var o1=st.secrets.ntpKeyId; st.secrets.ntpKeyId=km[1]; acts.push({label:'NTP key number '+km[1],undo:function(){ st.secrets.ntpKeyId=o1; }}); }
-    var kx=se.match(/\b(?:authentication\s+)?key\s+(?!(?:number|id|no|string|text|chain|and|with|for|on|to|is|as|the|of|that|in|md5)\b)["']?([A-Za-z][A-Za-z0-9!@#$%^&*_\-]{2,})["']?/i);
+    var kx=se.match(/\b(?:authentication\s+)?key\s+(?!(?:number|id|no|string|text|chain|and|with|for|on|to|is|as|the|of|that|in|md5|sha\w*|authenticat\w*|password|must|should|will|be|value|named|called|used|between|from)\b)["']?([A-Za-z][A-Za-z0-9!@#$%^&*_\-]{2,})["']?/i);
     var kt=(ks&&ks[1])||(km&&km[2])||(kx&&kx[1]); if(kt&&st.secrets.ntpKey!==kt){ var o2=st.secrets.ntpKey; st.secrets.ntpKey=kt; acts.push({label:'NTP key text '+kt,undo:function(){ st.secrets.ntpKey=o2; }}); } });
 
   // DHCP addresses the paper keeps out of the pool: "the addresses 192.168.20.1 to 192.168.20.50 are kept for fixed hosts",
@@ -1888,23 +1897,28 @@ function detect(st,raw){ var acts=[], hints=[], t=String(raw||'').replace(/[–�
   if(/redundan|is down|cable[^.]{0,30}(?:pull|remov|unplug|disconnect)/i.test(t)) hints.push('Redundancy: the tool ticks it by itself when two L3 switches share the VLANs or the switches form a loop.');
   if(/surf the internet|access the internet|reach the internet/i.test(t)) hints.push('Internet access: NAT and routes are written automatically once an ISP is cabled to the edge device.');
   if(/syslog|\bntp\b|netflow|parser view|privilege level|out-of-band|\bvrf\b/i.test(t)) hints.push('Syslog / NTP / NetFlow / views / privilege / VRF mentioned: tick them under Topic 3 on the device.');
-  /* "PC-B must not be able to access the Internet", "VLAN 40 cannot reach the Internet": tick "No Internet" on its port range (or on a fixed-address PC) */
-  (function(){ var NEG=/\b(?:not|cannot|can't|unable|denied|blocked|prevent(?:ed)?\s+from|restricted\s+from|disallowed|no access)\b/i, rn=/[^.]*\binternet\b[^.]*/gi, mm;
+  /* "PC-B must not be able to access the Internet", "PCs in VLAN 40 cannot access the Internet", "PC-A can access the Internet but PC-B cannot":
+     only when the subject stands right before the negation and the verb is followed by "the Internet" */
+  (function(){ var SUBJ="((?:PCs?|hosts?|users?)\\s+(?:in|on|of)\\s+VLAN\\s*\\d+|VLAN\\s*\\d+(?:\\s+(?:PCs?|hosts?|users?))?|[A-Za-z][\\w-]*\\d[\\w-]*|[A-Za-z]+-[A-Za-z0-9][\\w-]*)";
+    var NEG="(?:must\\s+not|cannot|can\\s+not|can't|should\\s+not|shall\\s+not|may\\s+not|(?:is|are)\\s+not\\s+(?:allowed|permitted|able)\\s+to|(?:is|are)\\s+(?:blocked|denied|prevented)\\s+from|(?:is|are)\\s+unable\\s+to)";
+    var VERB="(?:be\\s+able\\s+to\\s+)?(?:access(?:ing)?|reach(?:ing)?|brows(?:e|ing)|surf(?:ing)?|us(?:e|ing)|connect(?:ing)?\\s+to|go(?:ing)?\\s+out\\s+to)\\s+(?:the\\s+)?internet\\b";
+    var re1=new RegExp(SUBJ+"\\s+"+NEG+"\\s+"+VERB,"gi"), re2=new RegExp("\\b(?:access|reach|browse|use)\\s+(?:the\\s+)?internet\\b[^.;]{0,60}?\\bbut\\s+"+SUBJ+"\\s+(?:is\\s+not|are\\s+not|isn't|aren't|cannot|can't|can\\s+not|must\\s+not|does\\s+not|do\\s+not)\\b","gi"), mm, subs=[];
+    while((mm=re1.exec(t))) subs.push(mm[1]); while((mm=re2.exec(t))) subs.push(mm[1]);
     function hostRange(h){ var hit=null; st.cables.forEach(function(c){ if(hit) return; var me=c.a.dev===h.id?c.a:(c.b.dev===h.id?c.b:null), ot=me===c.a?c.b:c.a; if(!me) return; var sw=st.devices.filter(function(x){return x.id===ot.dev;})[0]; if(!sw||!isSwitch(sw)) return;
-        (sw.cfg.ranges||[]).forEach(function(r,i){ var pr=parseRange(r.ports); if(!hit&&pr&&!pr.bad&&pr.ports.indexOf(expandPort(ot.port))>=0) hit={sw:sw,r:r}; }); }); return hit; }
-    while((mm=rn.exec(t))){ var sen=mm[0]; if(!NEG.test(sen)) continue;
-      sen.split(/,|;|\bbut\b|\bwhile\b|\bwhereas\b|\bhowever\b|\bexcept\b/i).forEach(function(cl){ if(!NEG.test(cl)||/spoof|attack|from the internet|outside users|external|do not remove/i.test(cl)) return;
-        var done=false, vr=/\bvlan\s*(\d+)/gi, vm;
-        while((vm=vr.exec(cl))){ var v=vm[1]; st.devices.forEach(function(sw){ if(!isSwitch(sw)) return; (sw.cfg.ranges||[]).forEach(function(r){ if(String(r.vlan)===v){ tick(r,'noNet',true,sw.name+' / VLAN '+v+' → No Internet'); done=true; } }); }); }
-        st.devices.forEach(function(h){ if(!isHost(h)||h.type==='attacker') return; if(!new RegExp('(^|[^\\w-])'+h.name.replace(/[-]/g,'\\-')+'(?![\\w-])','i').test(cl)) return;
-          var fixed=st.addr[h.id+'|NIC']&&st.addr[h.id+'|NIC'].ip, hr=hostRange(h);
-          if(fixed||(!hr&&h.type==='server')){ tick(h.cfg,'noNet',true,h.name+' → No Internet'); done=true; return; }
-          if(hr){ tick(hr.r,'noNet',true,hr.sw.name+' / VLAN '+hr.r.vlan+' ('+h.name+'\'s ports) → No Internet'); done=true; return; }
-          hints.push(h.name+' must not reach the Internet: tick "No Internet for this VLAN" on its port range by hand.'); done=true; });
-        if(!done) hints.push('"No Internet" mentioned: tick it on the right port range (or on a fixed-address PC) by hand.'); }); }
-    var on=/[^.]*\bonly\b[^.]*\b(?:access|reach|use|browse)\b[^.]*\binternet\b[^.]*/i.exec(t); if(on&&!/spoof|attack/i.test(on[0])) hints.push('"Only … can access the Internet": tick "No Internet" on the port ranges of the other PCs.'); })();
+        (sw.cfg.ranges||[]).forEach(function(r){ var pr=parseRange(r.ports); if(!hit&&pr&&!pr.bad&&pr.ports.indexOf(expandPort(ot.port))>=0) hit={sw:sw,r:r}; }); }); return hit; }
+    subs.forEach(function(sj){ var vm=sj.match(/vlan\s*(\d+)/i);
+      if(vm){ var v=vm[1], any=false; st.devices.forEach(function(sw){ if(!isSwitch(sw)) return; (sw.cfg.ranges||[]).forEach(function(r){ if(String(r.vlan)===v){ tick(r,'noNet',true,sw.name+' / VLAN '+v+' → No Internet'); any=true; } }); });
+        if(!any) hints.push('VLAN '+v+' must not reach the Internet: add its port range, then tick "No Internet for this VLAN" by hand.'); return; }
+      var h=devByName(st,sj); if(!h||!isHost(h)||h.type==='attacker') return;
+      var fixed=st.addr[h.id+'|NIC']&&st.addr[h.id+'|NIC'].ip, hr=hostRange(h);
+      if(fixed||(!hr&&h.type==='server')){ tick(h.cfg,'noNet',true,h.name+' → No Internet'); return; }
+      if(hr){ tick(hr.r,'noNet',true,hr.sw.name+' / VLAN '+hr.r.vlan+' ('+h.name+'\'s ports) → No Internet'); return; }
+      hints.push(h.name+' must not reach the Internet: tick "No Internet for this VLAN" on its port range by hand.'); });
+    var on=/\bonly\s+(?:[A-Za-z][\w-]*\d[\w-]*|[A-Za-z]+-[A-Za-z0-9][\w-]*|(?:PCs?|hosts?|users?)\s+in\s+VLAN\s*\d+)\s+(?:can|may|is\s+allowed\s+to|are\s+allowed\s+to)\s+(?:access|reach|use|browse)\s+(?:the\s+)?internet\b/i.exec(t);
+    if(on) hints.push('"Only … can access the Internet": tick "No Internet" on the port ranges of the other PCs.'); })();
   /* the recovery sentence covers every switch this question puts a defence on */
-  if(rv) Object.keys(defSw).forEach(function(k){ var dz=defSw[k]; if(String(dz.cfg.errSec||'')!==String(rv[1])) tick(dz.cfg,'errSec',String(rv[1]),dz.name+': auto-recover after '+rv[1]+' s'); });
+  var rvAll=t.match(/recover\w*(?:\s+(?:automatically|by\s+itself|itself|on\s+its\s+own|again))?\s+(?:after|in|within)\s+\d+\s*(?:s\b|sec|seconds)/gi)||[];
+  if(rv&&rvAll.length===1&&!/manual/i.test(t)) Object.keys(defSw).forEach(function(k){ var dz=defSw[k]; if(String(dz.cfg.errSec||'')!==String(rv[1])) tick(dz.cfg,'errSec',String(rv[1]),dz.name+': auto-recover after '+rv[1]+' s'); });
   var ips=[], ri=/\b(\d{1,3}(?:\.\d{1,3}){3})\s*\/\s*(\d{1,2})\b/g; while((m=ri.exec(t))){ var c=mk(m[1],+m[2]); if(c) ips.push(c); }
   return {acts:acts,hints:hints,ips:ips}; }
 
@@ -1937,7 +1951,7 @@ function applyTable(st,text){ var rep=[], prev=null, C=analyse(st), dhcpV={};
       if(/^(FIRSTUSABLE|LASTUSABLE|first|last)$/.test(x)||/^(first|last)$/i.test(x)){ pick=/^f/i.test(x)?'first':'last'; seenVal=true; continue; }
       if(x==='SUITMASK'||/^mask$/i.test(x)){ suitM=true; continue; }
       if(x==='PUBBLOCK'){ pubB=true; seenVal=true; continue; }
-      if(x==='APPX'){ mode='appx'; seenVal=true; continue; } if(x==='SUITABLE'){ if(quads.length) continue; /* a Suitable after the address is the mask or gateway column */ mode='suit'; seenVal=true; continue; } if(/^dhcp$/i.test(x)){ if(mode==='dhcp'){ nDh++; if(!(nDh===2&&pfx===null)&&!quads.length) quads.push(null); continue; } mode='dhcp'; nDh=1; seenVal=true; continue; }
+      if(x==='APPX'){ mode='appx'; seenVal=true; continue; } if(x==='SUITABLE'){ if(quads.length) continue; /* a Suitable after the address is the mask or gateway column */ mode='suit'; seenVal=true; continue; } if(/^(?:dhcp|dynamic|dhcp-assigned|dhcp-client|automatic|obtained)$/i.test(x)){ if(mode==='dhcp'){ nDh++; if(!(nDh===2&&pfx===null)&&!quads.length) quads.push(null); continue; } mode='dhcp'; nDh=1; seenVal=true; continue; }
       if((m=x.match(/^\/(\d{1,2})$/))){ pfx=+m[1]; continue; }
       if(/^\d{1,2}$/.test(x)&&+x>=8&&+x<=32&&pfx===null&&seenVal){ pfx=+x; continue; }
       if((m=x.match(/^(\d+\.\d+\.\d+\.\d+)(?:\/(\d{1,2}))?$/))){ if(m[2]==null&&pfx===null&&/^255\./.test(x)&&parsePrefix(x)!==null&&seenVal){ pfx=parsePrefix(x); continue; } if(ip2n(m[1])===null) continue; quads.push(m[1]); if(m[2]!=null&&pfx===null) pfx=+m[2]; seenVal=true; continue; }

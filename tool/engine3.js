@@ -111,7 +111,10 @@ function generate(C){
     Object.keys(vs).forEach(function(v){ C.warn('No Internet for VLAN '+v+': that VLAN has no subnet or gateway yet, so nothing was written.'); });
     st.devices.forEach(function(d){ if(isHost(d)&&d.cfg&&d.cfg.noNet&&!hostDone[d.id]) C.warn(d.name+': "No Internet" is ticked but the PC is not cabled into a subnet yet.',d.name); }); })();
   function noNet(K,d){ var L=NN[d.id]; if(!L) return; var asa=d.type==='fw';
-    function rulesFor(srcs){ var r=[]; srcs.forEach(function(src){ ['10.0.0.0/8','172.16.0.0/12','192.168.0.0/16','224.0.0.0/4'].forEach(function(dst){ r.push(aclRule('permit ip '+src+' '+dst,asa,false)); }); }); srcs.forEach(function(src){ r.push(aclRule('deny ip '+src+' any',asa,false)); }); return r; }
+    /* allowed: our own networks (private ranges, plus any inside subnet that uses public addresses, e.g. no NAT) and multicast; the ISP link is the Internet side */
+    function priv(k){ var n=ip2n(k.split('/')[0]); return n!==null&&(((n>>>24)===10)||((n>>>20)===((172<<4)|1))||((n>>>16)===((192<<8)|168))); }
+    var wanN=[], pubIn=[]; C.segs.forEach(function(s0){ if(!s0.net) return; if(s0.kind==='wan'){ if(wanN.indexOf(s0.net.key)<0) wanN.push(s0.net.key); } else if(!priv(s0.net.key)&&pubIn.indexOf(s0.net.key)<0) pubIn.push(s0.net.key); });
+    function rulesFor(srcs){ var r=[]; srcs.forEach(function(src){ wanN.forEach(function(w){ r.push(aclRule('deny ip '+src+' '+w,asa,false)); }); ['10.0.0.0/8','172.16.0.0/12','192.168.0.0/16'].concat(pubIn,['224.0.0.0/4']).forEach(function(dst){ r.push(aclRule('permit ip '+src+' '+dst,asa,false)); }); }); srcs.forEach(function(src){ r.push(aclRule('deny ip '+src+' any',asa,false)); }); return r; }
     if(asa){ /* firewall: filter on the way OUT of the outside zone, so the security levels between the other zones stay as they are */
       var srcs=[], labels=[]; L.forEach(function(x){ x.srcs.forEach(function(s0){ if(srcs.indexOf(s0)<0) srcs.push(s0); }); if(labels.indexOf(x.label)<0) labels.push(x.label); });
       var outs=(C.zlist(d)||[]).filter(function(z){ return z.cls==='outside'||z.level===0; }); if(!outs.length){ C.warn('No Internet for '+labels.join(', ')+': '+d.name+' has no outside zone to filter on.',d.name); return; }
@@ -125,7 +128,8 @@ function generate(C){
     L.forEach(function(x){ var ifn=expandPort(x.m.port), rules=rulesFor(x.srcs);
       var why='No Internet for '+x.label+': '+d.name+' (its gateway) drops anything from it to a public address. Our own (private) networks and multicast stay allowed, so DHCP, HSRP, the gateway and the other PCs still work';
       var exist=null, cur=null; K.L.forEach(function(o){ var s=o.s, mm; if(/^interface /.test(s)){ cur=s.slice(10).trim(); return; } if(!/^\s/.test(s)) cur=null; if(cur===ifn&&(mm=s.match(/^\s+ip access-group (\S+) in\s*$/))) exist=mm[1]; });
-      if(exist){ /* the interface already has an ACL in: put these lines at its top instead of a second ACL */
+      if(exist&&!/^ANTI-SPOOF/i.test(exist)){ C.warn('No Internet for '+x.label+': '+d.name+' '+shortPort(x.m.port)+' already has the ACL '+exist+' in. Adding permits to it could reopen what it blocks, so nothing was written. Add the No Internet lines to '+exist+' by hand, or tick it on another gateway.',d.name); return; }
+      if(exist){ /* the interface already has ANTI-SPOOF in: put these lines at its top instead of a second ACL */
         /* free sequence numbers that all land before the list's first "permit ip" line */
         var used={}, firstIp=Infinity, inL=false, k0=0; K.L.forEach(function(o){ var s=o.s; if(/^ip access-list extended /.test(s)){ inL=(s.slice(24).trim()===exist); return; } if(!inL) return; if(!/^\s/.test(s)||/^\s*exit\s*$/.test(s)){ inL=false; return; }
           var mq=s.trim().match(/^(\d+)\s+(.*)$/), sq=mq?+mq[1]:(k0+1)*10, body=mq?mq[2]:s.trim(); k0=Math.max(k0,Math.floor(sq/10)); used[sq]=1; if(/^permit ip /.test(body)&&sq<firstIp) firstIp=sq; });

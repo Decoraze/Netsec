@@ -131,3 +131,11 @@
   - A5: with OSPF on, a router or L3 switch with no OSPF neighbour (the edge router behind the firewall) keeps static routes and gets no router ospf block. tool/ospf.js updated (it expected the neighbour-less block).
   - Regression: configs identical on all 1,637 states; reader output unchanged on S1–S5, Paper D, PY1–PY9 except the Set 3 NTP key now read; all page tests pass.
 - 16:55 (Aurelius presses Detect on single sentences, e.g. the NAT one): the pop-up's 'Untick X' suggestions now need detected text that is a security section (defend / attack / security / protect / prevent) and names that device (or 'switch' / 'firewall' / 'router'); 'Untick NTP Authenticated' needs NTP wording without a key. sugui.js 23 checks. Configs unchanged.
+- 17:10 (independent review agent, repro scripts in scratchpad rev/w): fixes to today's own additions.
+  - Reader "No Internet": only "<PC / VLAN> must not / cannot / is not allowed to access|reach|use|browse the Internet" or "… the Internet but <PC> is not / cannot" tick it. Before, any Internet sentence with a "not" ticked it ("Internet hosts must not ping…", "…when DSW1 is not available"); that put NO-INTERNET on the DSWs. No more generic "by hand" hint (it caused false Checks warnings).
+  - Recovery sentence spreads to every defended switch only when the text has one recovery phrase and no "manual".
+  - NO-INTERNET: deny the ISP link first; also permit inside subnets that use public addresses (no-NAT papers); merge only into ANTI-SPOOF, otherwise warn and write nothing (EDGE-IN merge reopened scans).
+  - "Suitable IP" takes the fixed host's gateway only when the subnet has a single router or firewall port (no L3 switch / HSRP).
+  - Pop-up: mechanism words count as asking (port security, DAI, trunking negotiation, unauthorised/fake DHCP server, IP Source Guard, PortFast…); "do not use OSPF" / "OSPF is not to be used" / "no static route" no longer suggest the opposite; NTP untick also respects MD5/password; new suggestion "VLAN n back to DHCP?" when one fixed PC row made a VLAN static while a DHCP server is set.
+  - Table: Dynamic / DHCP-assigned / Obtained / Automatic read as DHCP. NTP key: "MD5 key authentication" reads nothing; "key 1 named ABCKEY" reads ABCKEY.
+  - Regression: configs identical to 61d372b on all 1,637 states; sheet reader unchanged; all page tests and tool/ospf.js pass.

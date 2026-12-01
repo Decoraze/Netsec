@@ -83,7 +83,7 @@ function t3def(){ return {
   view:{on:false,name:'SHOWVIEW',pass:'viewpass',cmds:'all show\nping',user:'',userPass:'',superOn:false,superName:'ALLVIEWS',superPass:'superpass'},
   ntp:{mode:'off',stratum:'3',auth:true,upKey:false,server:'',serveOnly:false,serveNet:''},
   syslog:{on:false,level:'informational',ts:false,server:'',src:''},
-  netflow:{on:false,port:'',both:false,tos:false,ifin:false,collector:'',udp:'2055',v9:true,src:''},
+  netflow:{on:false,port:'',both:false,tos:false,ifin:false,collector:'',udp:'2055',v9:true,src:'',cacheT:''},
   vrf:{on:false,port:'',ip:'',svc:false} }; }
 function rangeDef(){ return {ports:'',vlan:'',noNet:false,tw:{on:false,dst:'',days:'weekdays',from:'08:00',to:'18:00'},d:{mac:false,dtp:false,bpdu:false,starv:false,rogue:false,dai:false,ipsg:false,ipsgm:false}}; }
 function cfgDef(type){
@@ -95,7 +95,7 @@ function cfgDef(type){
 function fill(o,d){ if(o==null||typeof o!=='object') return JSON.parse(JSON.stringify(d)); Object.keys(d).forEach(function(k){ var dv=d[k];
     if(dv!==null&&typeof dv==='object'&&!Array.isArray(dv)) o[k]=fill(o[k],dv); else if(o[k]===undefined) o[k]=Array.isArray(dv)?[]:dv; }); return o; }
 function newState(){ return {v:3,platform:'real',rack:{mode:'formula',row:1,col:'D',isp:'1',raw:{edge:'',isp:'',pub:'',pool1:'',pool2:'',stat:''}},secrets:JSON.parse(JSON.stringify(SECRETS)),
-  opts:{redundancy:'auto',track:false,seg:'auto',save:false,ospf:false},devices:[],cables:[],vlans:{},addr:{},question:'',qHist:[],dismissed:{},secretsSeen:{},table:'',baseline:null,copied:{},nextId:1}; }
+  opts:{redundancy:'auto',track:false,seg:'auto',save:false,ospf:false,hsrpPri:''},devices:[],cables:[],vlans:{},addr:{},question:'',qHist:[],dismissed:{},secretsSeen:{},table:'',baseline:null,copied:{},nextId:1}; }
 function normalise(st){ var d=newState(); st=fill(st,d); st.devices.forEach(function(x){ x.cfg=fill(x.cfg,cfgDef(x.type)); if(x.cfg.ranges) x.cfg.ranges.forEach(function(r){ fill(r,rangeDef()); }); }); st.cables.forEach(function(c){ if(!c.mode) c.mode='auto'; if(c.vlan==null) c.vlan=''; }); return st; }
 var PREFIX={router:'R',l2sw:'SW',l3sw:'DSW',fw:'FW',pc:'PC-',server:'Server',isp:'ISP',attacker:'Attacker'};
 function nextName(st,type){ var names={}; st.devices.forEach(function(d){ names[d.name.toLowerCase()]=1; }); var p=PREFIX[type]||'D';

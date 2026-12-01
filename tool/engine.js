@@ -83,7 +83,7 @@ function t3def(){ return {
   view:{on:false,name:'SHOWVIEW',pass:'viewpass',cmds:'all show\nping',user:'',userPass:'',superOn:false,superName:'ALLVIEWS',superPass:'superpass'},
   ntp:{mode:'off',stratum:'3',auth:true,upKey:false,server:'',serveOnly:false,serveNet:''},
   syslog:{on:false,level:'informational',ts:false,server:'',src:''},
-  netflow:{on:false,port:'',both:false,tos:false,ifin:false,collector:'',udp:'2055',v9:true,src:''},
+  netflow:{on:false,port:'',both:false,tos:false,ifin:false,collector:'',udp:'2055',v9:true,src:'',cacheT:''},
   vrf:{on:false,port:'',ip:'',svc:false} }; }
 function rangeDef(){ return {ports:'',vlan:'',noNet:false,tw:{on:false,dst:'',days:'weekdays',from:'08:00',to:'18:00'},d:{mac:false,dtp:false,bpdu:false,starv:false,rogue:false,dai:false,ipsg:false,ipsgm:false}}; }
 function cfgDef(type){
@@ -95,7 +95,7 @@ function cfgDef(type){
 function fill(o,d){ if(o==null||typeof o!=='object') return JSON.parse(JSON.stringify(d)); Object.keys(d).forEach(function(k){ var dv=d[k];
     if(dv!==null&&typeof dv==='object'&&!Array.isArray(dv)) o[k]=fill(o[k],dv); else if(o[k]===undefined) o[k]=Array.isArray(dv)?[]:dv; }); return o; }
 function newState(){ return {v:3,platform:'real',rack:{mode:'formula',row:1,col:'D',isp:'1',raw:{edge:'',isp:'',pub:'',pool1:'',pool2:'',stat:''}},secrets:JSON.parse(JSON.stringify(SECRETS)),
-  opts:{redundancy:'auto',track:false,seg:'auto',save:false,ospf:false},devices:[],cables:[],vlans:{},addr:{},question:'',qHist:[],dismissed:{},secretsSeen:{},table:'',baseline:null,copied:{},nextId:1}; }
+  opts:{redundancy:'auto',track:false,seg:'auto',save:false,ospf:false,hsrpPri:''},devices:[],cables:[],vlans:{},addr:{},question:'',qHist:[],dismissed:{},secretsSeen:{},table:'',baseline:null,copied:{},nextId:1}; }
 function normalise(st){ var d=newState(); st=fill(st,d); st.devices.forEach(function(x){ x.cfg=fill(x.cfg,cfgDef(x.type)); if(x.cfg.ranges) x.cfg.ranges.forEach(function(r){ fill(r,rangeDef()); }); }); st.cables.forEach(function(c){ if(!c.mode) c.mode='auto'; if(c.vlan==null) c.vlan=''; }); return st; }
 var PREFIX={router:'R',l2sw:'SW',l3sw:'DSW',fw:'FW',pc:'PC-',server:'Server',isp:'ISP',attacker:'Attacker'};
 function nextName(st,type){ var names={}; st.devices.forEach(function(d){ names[d.name.toLowerCase()]=1; }); var p=PREFIX[type]||'D';
@@ -471,7 +471,7 @@ function t3ios(C,d){ var st=C.st, S=st.secrets, KID=(/^\d{1,10}$/.test(String(st
     o.pre.push('flow record NF-RECORD',' match ipv4 source address',' match ipv4 destination address',' match transport source-port',' match transport destination-port',' match ipv4 protocol');
     if(t.netflow.tos) o.pre.push(' match ipv4 tos'); if(t.netflow.ifin) o.pre.push(' match interface input');
     o.pre.push(' collect counter bytes'+((swv&&!C.pt)?' long':''),' collect counter packets'+((swv&&!C.pt)?' long':''),' exit','flow exporter NF-EXPORTER',' destination '+(col||'<COLLECTOR_IP>')); if(String(t.netflow.src||'').trim()) o.pre.push(' source '+expandPort(String(t.netflow.src).trim())); if(t.netflow.v9) o.pre.push(' export-protocol netflow-v9');
-    o.pre.push(' transport udp '+(t.netflow.udp||'2055'),' exit','flow monitor NF-MONITOR',' record NF-RECORD',' exporter NF-EXPORTER',' exit');
+    o.pre.push(' transport udp '+(t.netflow.udp||'2055'),' exit','flow monitor NF-MONITOR',' record NF-RECORD',' exporter NF-EXPORTER'); if(/^\d+$/.test(String(t.netflow.cacheT||'').trim())) o.pre.push(' cache timeout active '+String(t.netflow.cacheT).trim()); o.pre.push(' exit');
     if(!col) C.warn('NetFlow: no collector IP. Tick the NetFlow collector role on a server or type the IP.',d.name);
     if(String(t.netflow.port||'').trim()){ var nx=ifx(t.netflow.port); nx.lines.push(' ip flow monitor NF-MONITOR input'); if(t.netflow.both) nx.lines.push(' ip flow monitor NF-MONITOR output'); } else C.warn('NetFlow: choose the interface to monitor.',d.name);
     if(col) o.flows.push({toIp:col,proto:'udp',port:String(t.netflow.udp||'2055'),what:'NetFlow export'}); o.ver.push('show flow monitor NF-MONITOR cache','show flow exporter NF-EXPORTER'); }
@@ -586,6 +586,7 @@ function aclRule(line,asa,std){ var t=String(line).trim().replace(/\s+/g,' ').sp
 /* ================= GENERATE ================= */
 function generate(C){
   var st=C.st, D=C.D, pt=C.pt, S=st.secrets, met=pt?' 1':'';
+  var HP=(function(){ var n=parseInt(String(st.opts.hsrpPri||'').trim(),10); return (n>100&&n<=255)?n:110; })(), HDEC=Math.max(20,HP-90); /* tracking must drop the active switch below the standby's 100 */
   dhcpPlan(C);
   var T3={}; st.devices.forEach(function(d){ if(d.type==='router'||isSwitch(d)) T3[d.id]=t3ios(C,d); });
   /* Option 82 fixed on the relay (Lab 1.5 notes p17): the snooping switch keeps adding option 82, and the first L3 device of each snooped VLAN trusts it */
@@ -804,7 +805,7 @@ function generate(C){
     // routed ports (L3 switch)
     routed.forEach(function(e){ var x=ipS(d.id+'|'+e.port), s=C.segOf[d.id+'|'+e.port]; A(K,'interface '+e.port); A(K,' no switchport');
       t3merge(K,t3,e.port,[],x?' ip address '+x.ip+' '+x.mask:null).forEach(function(l){A(K,l);});
-      if(s&&s.shsrp&&(s.shsrp.act.key===d.id+'|'+e.port||s.shsrp.sby.key===d.id+'|'+e.port)){ var w='Must still work when one L3 switch is down. The router and firewall send to one virtual address ('+s.shsrp.virt+', the last usable address) that whichever switch is alive answers. With one route per switch, replies can go to the dead one. To turn it off: right-click the L3 switch, Uplink HSRP = Off'; A(K,' standby version 2',w,true); A(K,' standby 1 ip '+s.shsrp.virt,w); if(s.shsrp.act.key===d.id+'|'+e.port) A(K,' standby 1 priority 110',w,true); A(K,' standby 1 preempt',w,true); if(s.shsrp.act.key===d.id+'|'+e.port) svTrack.forEach(function(n){ A(K,' standby 1 track '+n+' decrement 20','Uplink HSRP follows the PC VLANs: see the track lines above.'); }); }
+      if(s&&s.shsrp&&(s.shsrp.act.key===d.id+'|'+e.port||s.shsrp.sby.key===d.id+'|'+e.port)){ var w='Must still work when one L3 switch is down. The router and firewall send to one virtual address ('+s.shsrp.virt+', the last usable address) that whichever switch is alive answers. With one route per switch, replies can go to the dead one. To turn it off: right-click the L3 switch, Uplink HSRP = Off'; A(K,' standby version 2',w,true); A(K,' standby 1 ip '+s.shsrp.virt,w); if(s.shsrp.act.key===d.id+'|'+e.port) A(K,' standby 1 priority '+HP,w,true); A(K,' standby 1 preempt',w,true); if(s.shsrp.act.key===d.id+'|'+e.port) svTrack.forEach(function(n){ A(K,' standby 1 track '+n+' decrement 20','Uplink HSRP follows the PC VLANs: see the track lines above.'); }); }
       if(t3&&t3.ifs[e.port]) t3.ifs[e.port].lines.forEach(function(l){A(K,l);});
       A(K,' no shutdown'); A(K,' exit'); });
     // trunks, grouped
@@ -848,7 +849,7 @@ function generate(C){
     // SVIs (L3 switch)
     if(isL3) memOf(d,['svi']).sort(function(a,b){return (+a.port.replace('Vlan',''))-(+b.port.replace('Vlan',''));}).forEach(function(m){ var x=ipS(m.key), s=m.seg, v=m.port.replace('Vlan',''); A(K,'interface '+m.port); if(x) A(K,' ip address '+x.ip+' '+x.mask);
       var h=C.dhcp.helper[m.key]; if(h) A(K,' ip helper-address '+h.ip,h.why);
-      if(s.hsrp){ A(K,' standby version 2',+v>255?'HSRP version 1 only has groups 0 to 255':'As in ICT1013 Lab 6d: HSRP version 2 on every HSRP interface (same version on both L3 switches)'); A(K,' standby '+v+' ip '+s.virt); if(active(s)) A(K,' standby '+v+' priority 110'); A(K,' standby '+v+' preempt'); if(trackOn&&active(s)) A(K,' standby '+v+' track 1 decrement 20'); }
+      if(s.hsrp){ A(K,' standby version 2',+v>255?'HSRP version 1 only has groups 0 to 255':'As in ICT1013 Lab 6d: HSRP version 2 on every HSRP interface (same version on both L3 switches)'); A(K,' standby '+v+' ip '+s.virt); if(active(s)) A(K,' standby '+v+' priority '+HP); A(K,' standby '+v+' preempt'); if(trackOn&&active(s)) A(K,' standby '+v+' track 1 decrement '+HDEC+''); }
       A(K,' no shutdown'); A(K,' exit'); });
     // management SVI (L2 switch)
     if(!isL3){ var mm=memOf(d,['mgmt'])[0]; if(mm){ var mx=ipS(mm.key); if(mx){ A(K,'interface '+mm.port); A(K,' ip address '+mx.ip+' '+mx.mask); A(K,' no shutdown'); A(K,' exit'); if(mm.seg.gw){ A(K,'ip default-gateway '+mm.seg.gw); A(K,'ip route 0.0.0.0 0.0.0.0 '+mm.seg.gw,'ip default-gateway is ignored when the switch has IP routing on; this route covers that case and is harmless otherwise',true); } } else C.warn('Management VLAN '+d.cfg.mgmtVlan+': type the management IP as IP/prefix.',d.name); } }
@@ -1689,9 +1690,32 @@ function detect(st,raw){ var acts=[], hints=[], t=String(raw||'').replace(/[–�
     if(qm){ var dQ=nearest(qm.index,isCfg,220,120)||only(st.devices.filter(function(d){return d.type==='router';})), qn=vnet(qm[1]); if(dQ){ tick(dQ.cfg,'t3.login.block',true,dQ.name+' → login block'); if(qn) tick(dQ.cfg,'t3.login.quietNet',qn,dQ.name+': VLAN '+qm[1]+' may still log in during the block (quiet-mode)'); else hints.push('Login quiet-mode: type VLAN '+qm[1]+'\'s network in "Still allowed to log in during the block".'); } }
     var lb=/after\s+(\d+)\s+failed\s+login\s+attempts?\s+within\s+(\d+)\s+seconds?[^.]*?\bblocks?\b[^.]*?\bfor\s+(\d+)\s+seconds?/i.exec(t);
     if(lb){ var dL=nearest(lb.index,isCfg,220,120)||only(st.devices.filter(function(d){return d.type==='router';})); if(dL){ tick(dL.cfg,'t3.login.block',true,dL.name+' → login block'); tick(dL.cfg,'t3.login.attempts',lb[1],dL.name+': '+lb[1]+' attempts'); tick(dL.cfg,'t3.login.within',lb[2],dL.name+': within '+lb[2]+' s'); tick(dL.cfg,'t3.login.blockFor',lb[3],dL.name+': block for '+lb[3]+' s'); } } })();
+  /* HSRP priority, NetFlow export interval, syslog, NetFlow, NTP (Topic 3 wordings) */
+  (function(){ var mm;
+    var hp=/\bHSRP\b[^.]*?\bpriority\s+(?:of\s+|value\s+)?(\d{3})\b|\bpriority\s+(?:of\s+|value\s+)?(\d{3})\b[^.]*?\bHSRP\b|\bactive\s+(?:gateway|router|switch)\b[^.]*?\bpriority\s+(?:of\s+)?(\d{3})\b/i.exec(t);
+    if(hp){ var pv=hp[1]||hp[2]||hp[3]; if(+pv>100&&+pv<=255) tick(st.opts,'hsrpPri',pv,'HSRP priority '+pv+' on the active switch'); }
+    var ct=/(?:cache\s+timeout|cache\b[^.]{0,30}\bexport\w*\s+every|export\w*\s+(?:the\s+)?(?:netflow\s+)?cache\s+every|active\s+timeout|every\s+\d+\s+seconds?[^.]{0,40}\b(?:netflow|cache|flows?)\b|\b(?:netflow|flows?)\b[^.]{0,60}every\s+\d+\s+seconds?)[^.]*/i.exec(t);
+    var nfDevs=st.devices.filter(function(d){ return isCfg(d)&&d.type!=='fw'; });
+    if(ct){ var cs=ct[0].match(/(\d+)\s*(?:s\b|sec|seconds)/i)||t.slice(Math.max(0,ct.index-60),ct.index+ct[0].length).match(/(\d+)\s*(?:s\b|sec|seconds)/i), dC=nearest(ct.index,isCfg,200,120)||only(st.devices.filter(function(d){return d.cfg&&d.cfg.t3&&d.cfg.t3.netflow&&d.cfg.t3.netflow.on;}))||only(st.devices.filter(function(d){return d.type==='router';}));
+      if(cs&&dC){ tick(dC.cfg,'t3.netflow.on',true,dC.name+' → NetFlow'); tick(dC.cfg,'t3.netflow.cacheT',cs[1],dC.name+': NetFlow export every '+cs[1]+' s (cache timeout active)'); } else hints.push('NetFlow export interval: type the seconds in "Export every N seconds" on the NetFlow device.'); }
+    var LV={'0':'emergencies','1':'alerts','2':'critical','3':'errors','4':'warnings','5':'notifications','6':'informational','7':'debugging'};
+    var sl=/\b(?:sends?|forwards?|logs?|reports?)\b[^.]*?\b(?:syslog|log)\s*(?:messages?)?[^.]*?\b(?:severity|level)\s+(?:of\s+|level\s+)?(emergencies|alerts|critical|errors|warnings|notifications|informational|debugging|[0-7])\b[^.]*?\bto\s+(?:the\s+)?(?:syslog\s+server\s+)?([A-Za-z][\w-]*|\d+\.\d+\.\d+\.\d+)/i.exec(t)||/\bsyslog\s+messages?\s+(?:of\s+)?(?:severity\s+)?(emergencies|alerts|critical|errors|warnings|notifications|informational|debugging|[0-7])\b[^.]*?\bto\s+(?:the\s+)?([A-Za-z][\w-]*|\d+\.\d+\.\d+\.\d+)/i.exec(t);
+    if(sl){ var dSl=nearest(sl.index,isCfg,40,200)||nearest(sl.index,isCfg,200,120), lvl=LV[sl[1]]||sl[1].toLowerCase(), se=t.slice(sl.index,t.indexOf('.',sl.index)<0?t.length:t.indexOf('.',sl.index));
+      if(dSl){ tick(dSl.cfg,'t3.syslog.on',true,dSl.name+' → syslog'); tick(dSl.cfg,'t3.syslog.level',lvl,dSl.name+': syslog level '+lvl+' and above'); if(/timestamp/i.test(se)) tick(dSl.cfg,'t3.syslog.ts',true,dSl.name+': timestamps on log messages');
+        var sv=devByName(st,sl[2]); if(sv&&isHost(sv)) tick(sv.cfg,'roles.syslog',true,sv.name+' = syslog server'); else if(ip2n(sl[2])!==null) tick(dSl.cfg,'t3.syslog.server',sl[2],dSl.name+': syslog server '+sl[2]); } }
+    var nf=/\b(?:records?|monitors?|captures?|collects?|meters?)\b[^.]*?\btraffic\s+(entering|coming\s+in(?:to)?|arriving\s+(?:on|at)|received\s+on|inbound\s+on|on|leaving|exiting|sent\s+out\s+of|in\s+both\s+directions\s+on)\s+(?:interface\s+)?((?:GigabitEthernet|Gi|G)\s?\d+\/\d+\/\d+)[^.]*?\bNetFlow\b[^.]*?\b(?:to|at)\s+(?:the\s+)?(?:collector\s+)?([A-Za-z][\w-]*|\d+\.\d+\.\d+\.\d+)(?:[^.]*?\bUDP\s+(?:port\s+)?(\d+))?/i.exec(t);
+    if(nf){ var dN=nearest(nf.index,isCfg,40,200)||nearest(nf.index,isCfg,200,120);
+      if(dN){ tick(dN.cfg,'t3.netflow.on',true,dN.name+' → NetFlow'); tick(dN.cfg,'t3.netflow.port',expandPort(nf[2]),dN.name+': NetFlow on '+shortPort(expandPort(nf[2]))); if(/both/i.test(nf[1])) tick(dN.cfg,'t3.netflow.both',true,dN.name+': NetFlow both directions'); if(nf[4]) tick(dN.cfg,'t3.netflow.udp',nf[4],dN.name+': NetFlow UDP '+nf[4]);
+        var cv=devByName(st,nf[3]); if(cv&&isHost(cv)) tick(cv.cfg,'roles.netflow',true,cv.name+' = NetFlow collector'); else if(ip2n(nf[3])!==null) tick(dN.cfg,'t3.netflow.collector',nf[3],dN.name+': NetFlow collector '+nf[3]);
+        if(/leaving|exiting|sent\s+out/i.test(nf[1])) hints.push('NetFlow on outgoing traffic: the tool monitors input; tick "Both directions" or type "ip flow monitor NF-MONITOR output" under the interface.'); } }
+    var nm=/\b([A-Za-z][\w-]*\d[\w-]*)\s+is\s+(?:to\s+be\s+|acts?\s+as\s+)?(?:the\s+)?NTP\s+(?:master|server)\b(?:[^.]{0,20}?stratum\s+(\d{1,2}))?/i.exec(t);
+    if(nm){ var dM=devByName(st,nm[1]); if(dM&&isCfg(dM)&&dM.type!=='fw'){ tick(dM.cfg,'t3.ntp.mode','master',dM.name+' = NTP master'); if(nm[2]) tick(dM.cfg,'t3.ntp.stratum',nm[2],dM.name+': NTP stratum '+nm[2]); } }
+    var rc=/\b([A-Za-z][\w-]*\d[\w-]*)\s+(?:is\s+|must\s+be\s+|should\s+be\s+)?(?:synchroni[sz](?:es|ing|e)|syncs?|gets?)\s+its\s+(?:clock|time)\s+(?:with|from|to)\s+(?:a\s+suitable\s+|an?\s+)?(Internet\s+time\s+source|Internet\s+NTP\s+server|public\s+NTP\s+server|[A-Za-z][\w-]*\d[\w-]*|\d+\.\d+\.\d+\.\d+)/gi;
+    while((mm=rc.exec(t))){ var dc=devByName(st,mm[1]); if(!dc||!isCfg(dc)) continue; tick(dc.cfg,'t3.ntp.mode','client',dc.name+' = NTP client'+(/internet|public/i.test(mm[2])?' of an Internet time source':' of '+mm[2]));
+      if(/internet|public/i.test(mm[2])&&dc.type==='router') tick(dc.cfg,'t3.ntp.server','216.239.35.0',dc.name+': NTP server 216.239.35.0 (Google)'); else if(ip2n(mm[2])!==null) tick(dc.cfg,'t3.ntp.server',mm[2],dc.name+': NTP server '+mm[2]);
+      var up=devByName(st,mm[2]); if(up&&isCfg(up)&&up.type!=='fw'&&up.cfg.t3.ntp.mode==='off') tick(up.cfg,'t3.ntp.mode','master',up.name+' = NTP master (serves '+dc.name+')'); } })();
   /* things the tool cannot write: remind, with the line to type in "Extra lines" */
-  [[/cache\s+timeout|cache\b[^.]{0,30}\bexport\w*\s+every|export\w*\s+(?:the\s+)?(?:netflow\s+)?cache\s+every|active\s+timeout|every\s+\d+\s+seconds?[^.]{0,40}\b(?:netflow|cache|flows?)\b|\b(?:netflow|flows?)\b[^.]{0,60}every\s+\d+\s+seconds?/i,'NetFlow cache timeout: not a tool setting. Extra lines on that device: "flow monitor NF-MONITOR" / " cache timeout active <seconds>" / " exit".','cache timeout'],
-   [/\bntp\s+peer|\bpeer\s+with\b[^.]*\bntp|\bntp\b[^.]*\bpeers?\b/i,'NTP peer: not a tool setting. Extra lines: "ntp peer <address>".','ntp peer'],
+  [[/\bntp\s+peer|\bpeer\s+with\b[^.]*\bntp|\bntp\b[^.]*\bpeers?\b/i,'NTP peer: not a tool setting. Extra lines: "ntp peer <address>".','ntp peer'],
    [/\bprefer(?:red)?\b[^.]*\bntp|\bntp\b[^.]*\bprefer/i,'NTP preferred server: not a tool setting. Extra lines: "ntp server <address> prefer".',' prefer'],
    [/\bntp\s+broadcast|\bbroadcast\b[^.]*\bntp/i,'NTP broadcast: not a tool setting. Extra lines under the interface: "ntp broadcast" (client: "ntp broadcast client").','ntp broadcast'],
    [/logging\s+buffered|log\s+buffer|buffer(?:ed)?\s+logging/i,'Buffered logging: not a tool setting. Extra lines: "logging buffered <size> <level>".','logging buffered'],
@@ -1703,8 +1727,7 @@ function detect(st,raw){ var acts=[], hints=[], t=String(raw||'').replace(/[–�
    [/\bresequence\b/i,'ACL resequence: Extra lines: "ip access-list resequence <NAME> 10 10".','resequence'],
    [/\b(?:layer\s*3|L3|routed)\s+(?:etherchannel|port[- ]channel)/i,'Layer 3 EtherChannel: not a tool setting. Extra lines: "interface range <ports>" / " no switchport" / " channel-group 1 mode active" / " exit" / "interface Port-channel1" / " no switchport" / " ip address <ip> <mask>" / " exit".','channel-group'],
    [/\bsuperview\b/i,'Superview: tick it under Role-based CLI view (Superview).',null],
-   [/\b(?:two|second|another)\s+(?:parser\s+)?views?\b/i,'A second parser view: the tool writes one. Type the second "parser view <NAME>" block in Extra lines (after "enable view").','parser view'],
-   [/\bHSRP\b[^.]*\bpriority\s+(\d+)|\bpriority\s+(?:of\s+)?(\d+)\b[^.]*\bHSRP\b/i,'HSRP priority from the paper: the tool uses 110. Extra lines on the active switch: "interface Vlan<n>" / " standby <n> priority <number>" / " exit".','standby']
+   [/\b(?:two|second|another)\s+(?:parser\s+)?views?\b/i,'A second parser view: the tool writes one. Type the second "parser view <NAME>" block in Extra lines (after "enable view").','parser view']
   ].forEach(function(x){ if(x[0].test(t)) hints.push('Not in the tool (type by hand): '+x[1]); });
   /* the recovery sentence covers every switch this question puts a defence on */
   var rvAll=t.match(/recover\w*(?:\s+(?:automatically|by\s+itself|itself|on\s+its\s+own|again))?\s+(?:after|in|within)\s+\d+\s*(?:s\b|sec|seconds)/gi)||[];

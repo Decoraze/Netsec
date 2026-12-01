@@ -103,3 +103,4 @@
   - Question check: range placement and keep-out wording no longer warn; a defence counts as set when any range of that VLAN has it; "tick it on the right switch" and "add the range" hints clear once ticked; message says "check it against the paper".
   - Cable-pull warning: one merged note per router, worded as "only matters if the examiner pulls just one access cable".
   - Open (low): a route through the HSRP virtual address with a single downlink is not warned about (no past paper has that shape).
+- 12:20 (from JY's full run): the question check no longer keeps 'tick it by hand' warnings for double tagging, ping sweep / port scan, smurf, NAT without overload and AAA once they are ticked. Display only; configs unchanged.

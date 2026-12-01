@@ -1560,6 +1560,13 @@ function qCheck(C,st){ var q=String(st.question||'').trim(); if(!q) return; var 
     var m=h.match(/^(.+?)(?: on VLAN (\d+))?: tick it on the right switch range by hand/); if(m&&KN[m[1]]&&flagSet(m[2],KN[m[1]])) return;
     var m2=h.match(/has no port range(?: in VLAN (\d+))? yet: add the range, then press Detect again \((.+)\)\.$/); if(m2&&KN[m2[2]]&&flagSet(m2[1],KN[m2[2]])) return;
     if(/^Port range .* add it on the switch by hand/.test(h)) return;
+    var any=function(f){ return st.devices.some(f); };
+    if(/^Double tagging: tick it/.test(h)&&any(function(d){return d.cfg&&d.cfg.dtag;})) return;
+    if(/^Ping sweep \/ port scan: tick it/.test(h)&&any(function(d){return d.cfg&&(d.cfg.scan||d.cfg.edgeIn);})) return;
+    if(/^Smurf: tick it/.test(h)&&any(function(d){return d.cfg&&d.cfg.smurf;})) return;
+    if(/^NAT without overload: tick it/.test(h)&&any(function(d){return d.cfg&&d.cfg.natNoOverload;})) return;
+    if(/mentioned: tick AAA on the device by hand/.test(h)&&any(function(d){return d.cfg&&d.cfg.t3&&d.cfg.t3.aaa&&d.cfg.t3.aaa.on;})) return;
+    if(/^The paper wants some ports shut down/.test(h)) return;
     out['h:'+h]='From the question, still to do: '+h; });
   Object.keys(out).forEach(function(k){ C.warn(out[k]); }); }
 /* Two equal static routes through two L3 switches, where one switch has a single cable into the PC VLAN: pulling that cable can black-hole replies */

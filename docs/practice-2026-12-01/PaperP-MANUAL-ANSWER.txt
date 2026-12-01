@@ -1,0 +1,751 @@
+ICT2217 Network Security - Implementation Practical - PRACTICE PAPER P
+MODEL HAND ANSWER (written from the lab sheets plus the rack-proven command forms; no config generator used)
+Rack 1D. C8200L routers and C9200L/C9300L switches on IOS-XE 17.12, FPR-1010 on ASA 9.20.
+Written 1 Dec 2026, to check tool output against on 2 Dec.
+
+Appendix A working for rack 1D
+  r = 1, column D = 4, n = 14, f = n - 4r - 6 = 14 - 4 - 6 = 4
+  ISP1 link: i = 4 x 4 = 16      -> 172.17.9.16/30 -> R2 G0/0/0 = 172.17.9.17 (first usable), ISP = 172.17.9.18
+  Public block: 4 x 8 = 32       -> q = 0, m = 32 -> 203.149.210.32/29 -> usable .33-.38, broadcast .39
+  NAT pool  = first four usable  = 203.149.210.33 - 203.149.210.36
+  Static NAT = last usable       = 203.149.210.38  (for Web server 192.168.90.10)
+
+
+=====================================================================================================
+1. ADDRESSING TABLE
+=====================================================================================================
+
+Device      Interface               IP address        Mask                     Reason / note
+----------  ----------------------  ----------------  -----------------------  ------------------------------------------------
+R1          G0/0/1                  172.16.30.1       255.255.255.240 (/28)    Given (Table Q1). Subnet 172.16.30.0/28, hosts .1-.14
+DSW1        G1/0/1 (routed port)    172.16.30.2       255.255.255.240 (/28)    Uplink reaches R1 through L2 SW2, so it must sit in
+                                                                               R1's /28; first free host
+DSW2        G1/0/1 (routed port)    172.16.30.3       255.255.255.240 (/28)    Next free host in the same /28
+DSW1+DSW2   G1/0/1 HSRP group 1     172.16.30.4       (virtual IP)             Next free host. One next hop for R1's (and in Q3 FW1's)
+                                                                               routes back to VLAN 30/40 that moves to DSW2 when DSW1
+                                                                               is off (see design note Q1)
+DSW1        Vlan30                  10.30.30.252      255.255.255.0 (/24)      .254 is the given PC gateway = HSRP VIP; the two real
+                                                                               SVIs take the two addresses below it, so the pool
+                                                                               .1-.251 stays one block
+DSW2        Vlan30                  10.30.30.253      255.255.255.0 (/24)      as above
+DSW1+DSW2   Vlan30 HSRP group 30    10.30.30.254      (virtual IP)             Given default gateway, Table Q1
+DSW1        Vlan40                  10.40.40.124      255.255.255.128 (/25)    /25 with gateway .126 -> subnet 10.40.40.0/25 (.1-.126);
+                                                                               .126 = VIP, real SVIs take .124/.125
+DSW2        Vlan40                  10.40.40.125      255.255.255.128 (/25)    as above
+DSW1+DSW2   Vlan40 HSRP group 40    10.40.40.126      (virtual IP)             Given default gateway (last usable of the /25)
+PC-A/PC-B   SW1 G1/0/1-10 (VLAN30)  DHCP .1-.251      255.255.255.0            gw 10.30.30.254, DNS 8.8.8.8 (R1 pool VLAN30)
+PC-A/PC-B   SW1 G1/0/12-22 (VLAN40) DHCP .1-.123      255.255.255.128          gw 10.40.40.126, DNS 8.8.8.8 (R1 pool VLAN40)
+SW1, SW2    -                       none              -                        Layer 2 only; no management IP is asked for
+R2          G0/0/0                  172.17.9.17       255.255.255.252 (/30)    Appendix A rack 1D, first usable; ISP = 172.17.9.18
+R2          G0/0/1                  192.168.80.1      255.255.255.252 (/30)    FW1 E1/1 is 192.168.80.2/30, so R2 takes the only
+                                                                               other usable host of 192.168.80.0/30
+FW1         E1/1  outside, sec 0    192.168.80.2      255.255.255.252 (/30)    Given (Table Q2)
+FW1         E1/2  dmz, sec 50       192.168.90.1      255.255.255.224 (/27)    Web server 192.168.90.10/27 -> subnet 192.168.90.0/27
+                                                                               (.1-.30); first usable as the server's gateway
+Web server  NIC (static)            192.168.90.10     255.255.255.224 (/27)    Given. Gateway 192.168.90.1, DNS 8.8.8.8
+FW1         E1/3  inside, sec 100   172.16.30.14      255.255.255.240 (/28)    Q3: must be in R1 G0/0/1's subnet, so mask /28;
+                                                                               .14 = last usable, clear of R1 .1, DSWs .2/.3, VIP .4
+R2 NAT      pool PUBLIC_POOL        203.149.210.33 - 203.149.210.36 (/29)      "first four usable addresses of the block"
+R2 NAT      static                  192.168.90.10 <-> 203.149.210.38           "last usable address of the block" (.39 = broadcast)
+
+
+=====================================================================================================
+2. CONFIGURATION
+=====================================================================================================
+
+Design note for Question 1 (why the configs look like this)
+  - SW2 is a plain L2 switch (all used ports in default VLAN 1). R1, DSW1 G1/0/1 and DSW2 G1/0/1 share
+    172.16.30.0/28 through it (and FW1 E1/3 joins the same /28 in Q3).
+  - DSW1/DSW2 are the L3 gateways: SVIs for VLAN 30/40 with HSRP v2 (DSW1 active, priority 110 + preempt),
+    ip helper-address to R1. DSW1-DSW2 G1/0/24 and both DSW-SW1 links are 802.1Q trunks for VLAN 30,40.
+    RSTP root = DSW1 for both VLANs (same switch as the HSRP active).
+  - Return path from R1 to the PC subnets must survive "DSW1 down": R1 replies to the relay's giaddr
+    (10.30.30.252/.253, 10.40.40.124/.125). A static route on R1 to DSW1 only (172.16.30.2) stays
+    installed when DSW1 is off (R1's G0/0/1 stays up via SW2), so the DHCP offers to DSW2's giaddr are
+    black-holed and "DSW1 off -> PCs still get IP" FAILS. Fix used here: an HSRP group on the DSW uplinks
+    (VIP 172.16.30.4) and R1 static routes to that VIP. (OSPF on R1/DSW1/DSW2 is the other correct fix,
+    see ASSUMPTIONS A3.)
+  - Cable pull "one cable between a distribution switch and SW1": handled by RSTP plus the DSW1-DSW2
+    trunk. Pull DSW1-SW1: SW1's blocked G1/0/24 becomes root port; DSW1 stays HSRP active because its
+    SVIs stay up through the DSW1-DSW2 trunk, and traffic goes SW1 -> DSW2 -> trunk -> DSW1. Pull DSW2-SW1:
+    that link was the blocked one, nothing changes. HSRP interface tracking is NOT needed for this test;
+    it is given below as an optional block (it only matters if DSW1's uplink to SW2 is pulled, which the
+    paper does not ask).
+
+-----------------------------------------------------------------------------------------------------
+QUESTION 1
+-----------------------------------------------------------------------------------------------------
+
+--- R1 (Q1) ---
+configure terminal
+hostname R1
+interface GigabitEthernet0/0/1
+ ip address 172.16.30.1 255.255.255.240
+ no shutdown
+ exit
+ip dhcp excluded-address 10.30.30.252 10.30.30.254
+ip dhcp excluded-address 10.40.40.124 10.40.40.126
+ip dhcp pool VLAN30
+ network 10.30.30.0 255.255.255.0
+ default-router 10.30.30.254
+ dns-server 8.8.8.8
+ exit
+ip dhcp pool VLAN40
+ network 10.40.40.0 255.255.255.128
+ default-router 10.40.40.126
+ dns-server 8.8.8.8
+ exit
+ip route 10.30.30.0 255.255.255.0 172.16.30.4
+ip route 10.40.40.0 255.255.255.128 172.16.30.4
+end
+
+--- SW2 (Q1) ---   (all ports are VLAN 1 by default; these lines only make it explicit)
+configure terminal
+hostname SW2
+interface range GigabitEthernet1/0/1 - 2 , GigabitEthernet1/0/24
+ switchport mode access
+ no shutdown
+ exit
+end
+
+--- DSW1 (Q1) ---
+configure terminal
+hostname DSW1
+ip routing
+spanning-tree mode rapid-pvst
+vlan 30
+ name VLAN30
+ exit
+vlan 40
+ name VLAN40
+ exit
+spanning-tree vlan 30,40 root primary
+interface GigabitEthernet1/0/1
+ description Uplink to R1 via SW2 G1/0/1
+ no switchport
+ ip address 172.16.30.2 255.255.255.240
+ standby version 2
+ standby 1 ip 172.16.30.4
+ standby 1 priority 110
+ standby 1 preempt
+ no shutdown
+ exit
+interface GigabitEthernet1/0/11
+ description Trunk to SW1 G1/0/23
+ switchport mode trunk
+ switchport trunk allowed vlan 30,40
+ no shutdown
+ exit
+interface GigabitEthernet1/0/24
+ description Trunk to DSW2 G1/0/24
+ switchport mode trunk
+ switchport trunk allowed vlan 30,40
+ no shutdown
+ exit
+interface Vlan30
+ ip address 10.30.30.252 255.255.255.0
+ ip helper-address 172.16.30.1
+ standby version 2
+ standby 30 ip 10.30.30.254
+ standby 30 priority 110
+ standby 30 preempt
+ no shutdown
+ exit
+interface Vlan40
+ ip address 10.40.40.124 255.255.255.128
+ ip helper-address 172.16.30.1
+ standby version 2
+ standby 40 ip 10.40.40.126
+ standby 40 priority 110
+ standby 40 preempt
+ no shutdown
+ exit
+end
+
+  OPTIONAL on DSW1 (not required by the paper; acceptable if a tool prints it):
+  configure terminal
+  track 1 interface GigabitEthernet1/0/1 line-protocol
+  interface Vlan30
+   standby 30 track 1 decrement 20
+   exit
+  interface Vlan40
+   standby 40 track 1 decrement 20
+   exit
+  end
+  (110 - 20 = 90 < DSW2's 100, and DSW2 has preempt, so DSW2 takes the PC gateways if DSW1's uplink
+   to SW2 goes down. DSW2 may carry the same block for symmetry.)
+
+--- DSW2 (Q1) ---
+configure terminal
+hostname DSW2
+ip routing
+spanning-tree mode rapid-pvst
+vlan 30
+ name VLAN30
+ exit
+vlan 40
+ name VLAN40
+ exit
+spanning-tree vlan 30,40 root secondary
+interface GigabitEthernet1/0/1
+ description Uplink to R1 via SW2 G1/0/2
+ no switchport
+ ip address 172.16.30.3 255.255.255.240
+ standby version 2
+ standby 1 ip 172.16.30.4
+ standby 1 preempt
+ no shutdown
+ exit
+interface GigabitEthernet1/0/11
+ description Trunk to SW1 G1/0/24
+ switchport mode trunk
+ switchport trunk allowed vlan 30,40
+ no shutdown
+ exit
+interface GigabitEthernet1/0/24
+ description Trunk to DSW1 G1/0/24
+ switchport mode trunk
+ switchport trunk allowed vlan 30,40
+ no shutdown
+ exit
+interface Vlan30
+ ip address 10.30.30.253 255.255.255.0
+ ip helper-address 172.16.30.1
+ standby version 2
+ standby 30 ip 10.30.30.254
+ standby 30 preempt
+ no shutdown
+ exit
+interface Vlan40
+ ip address 10.40.40.125 255.255.255.128
+ ip helper-address 172.16.30.1
+ standby version 2
+ standby 40 ip 10.40.40.126
+ standby 40 preempt
+ no shutdown
+ exit
+end
+  (DSW2 keeps default priority 100.)
+
+--- SW1 (Q1) ---
+configure terminal
+hostname SW1
+spanning-tree mode rapid-pvst
+vlan 30
+ name VLAN30
+ exit
+vlan 40
+ name VLAN40
+ exit
+interface range GigabitEthernet1/0/23 - 24
+ description Trunks to DSW1 (G1/0/23) and DSW2 (G1/0/24)
+ switchport mode trunk
+ switchport trunk allowed vlan 30,40
+ ip dhcp snooping trust
+ ip arp inspection trust
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/1 - 10
+ switchport mode access
+ switchport access vlan 30
+ spanning-tree portfast
+ ip dhcp snooping limit rate 10
+ no shutdown
+ exit
+interface range GigabitEthernet1/0/12 - 22
+ switchport mode access
+ switchport access vlan 40
+ spanning-tree portfast
+ ip arp inspection limit rate 15
+ no shutdown
+ exit
+ip dhcp snooping vlan 30,40
+no ip dhcp snooping information option
+ip dhcp snooping
+ip arp inspection vlan 40
+errdisable recovery cause dhcp-rate-limit
+errdisable recovery cause arp-inspection
+errdisable recovery interval 60
+end
+
+  Why each SW1 security line is there:
+  - DHCP starvation, VLAN 30 only: snooping on VLAN 30 (MAC-address verification is on by default and
+    drops DHCPig's fixed-source-MAC / random-chaddr Discovers) + "limit rate 10" on the VLAN 30 ports
+    only -> the attack port goes err-disabled (dhcp-rate-limit) and recovers after 60 s.
+  - ARP poisoning, VLAN 40 only: DAI on VLAN 40 only. DAI checks ARP against the DHCP snooping binding
+    table, so snooping MUST also run on VLAN 40 (to learn PC-B's binding) - but no rate limit there.
+    Without "ip dhcp snooping vlan ...40", DAI drops every ARP from DHCP clients in VLAN 40.
+  - "limit rate 15" on the VLAN 40 ports is the DAI default, written out so the err-disable is explicit.
+  - Uplinks trusted for both snooping (Offers/ACKs from the relays) and DAI (gateway ARPs have no binding).
+  - "no ip dhcp snooping information option": SW1 is not a relay; otherwise it inserts option 82 with
+    giaddr 0 and the DSW relays drop the Discover.
+  - errdisable recovery for both causes, interval 60 = "recover automatically after 60 seconds".
+
+-----------------------------------------------------------------------------------------------------
+QUESTION 2
+-----------------------------------------------------------------------------------------------------
+
+--- R2 (Q2) ---
+configure terminal
+hostname R2
+interface GigabitEthernet0/0/0
+ description To ISP1 (rack 1D)
+ ip address 172.17.9.17 255.255.255.252
+ ip nat outside
+ no shutdown
+ exit
+interface GigabitEthernet0/0/1
+ description To FW1 E1/1
+ ip address 192.168.80.1 255.255.255.252
+ ip nat inside
+ no shutdown
+ exit
+ip route 0.0.0.0 0.0.0.0 172.17.9.18
+ip route 192.168.90.0 255.255.255.224 192.168.80.2
+ip access-list standard NAT_INSIDE
+ 10 permit 192.168.90.0 0.0.0.31
+ 20 permit 192.168.80.0 0.0.0.3
+ exit
+ip nat pool PUBLIC_POOL 203.149.210.33 203.149.210.36 netmask 255.255.255.248
+ip nat inside source list NAT_INSIDE pool PUBLIC_POOL overload
+ip nat inside source static 192.168.90.10 203.149.210.38
+ip access-list extended ANTI_SPOOF_OUT
+ 10 permit ip 192.168.90.0 0.0.0.31 any
+ 20 permit ip 192.168.80.0 0.0.0.3 any
+ 100 deny ip any any log
+ exit
+interface GigabitEthernet0/0/1
+ ip access-group ANTI_SPOOF_OUT in
+ exit
+ntp authentication-key 1 md5 NTP2217
+ntp trusted-key 1
+ntp source GigabitEthernet0/0/1
+ntp server 216.239.35.0
+end
+
+  Notes:
+  - NAT_INSIDE line 20 (192.168.80.0/30) is needed for NTP: R2's NTP is sourced from G0/0/1
+    (192.168.80.1) and must be PAT-ed into the public block, because the ISP only carries the public
+    block (the ISP link address does not get NTP). Line 20 also lets FW1's own traffic out.
+  - NO "ntp authenticate" on R2: its upstream (216.239.35.0) has no key, so R2 would never sync.
+    The key + trusted-key are there so R2 can answer FW1's keyed requests.
+  - ANTI_SPOOF_OUT inbound on the inside port = BCP 38 at the edge (Lab 2.4): only the real internal
+    source ranges may leave; anything else (spoofed source) is dropped and logged. Line 20 keeps FW1's
+    NTP (source 192.168.80.2) working. Gaps 30-90 are left for Q3.
+
+--- FW1 (Q2) ---
+configure terminal
+hostname FW1
+interface Vlan1
+ no nameif
+ no security-level
+ no ip address
+ exit
+clear configure nat
+interface Ethernet1/1
+ nameif outside
+ security-level 0
+ ip address 192.168.80.2 255.255.255.252
+ no shutdown
+ exit
+interface Ethernet1/2
+ no switchport
+ nameif dmz
+ security-level 50
+ ip address 192.168.90.1 255.255.255.224
+ no shutdown
+ exit
+route outside 0.0.0.0 0.0.0.0 192.168.80.1
+access-list OUTSIDE_IN extended permit tcp any host 192.168.90.10 eq www
+access-group OUTSIDE_IN in interface outside
+icmp deny any outside
+policy-map global_policy
+ class inspection_default
+  inspect icmp
+  exit
+ exit
+access-list WEB_SLOWLORIS extended permit tcp any host 192.168.90.10 eq www
+class-map SLOWLORIS_CLASS
+ match access-list WEB_SLOWLORIS
+ exit
+policy-map SLOWLORIS_POLICY
+ class SLOWLORIS_CLASS
+  set connection per-client-max 10
+  exit
+ exit
+service-policy SLOWLORIS_POLICY interface outside
+ntp authentication-key 1 md5 NTP2217
+ntp trusted-key 1
+ntp authenticate
+ntp server 192.168.80.1 key 1 source outside
+end
+write memory
+
+  Notes:
+  - Vlan1 cleared first: the lab default has the "inside" name on Vlan1 (and "outside" + DHCP on E1/1);
+    "clear configure nat" removes the default "nat (any,outside) dynamic interface". FW1 does no NAT -
+    the paper puts NAT on R2.
+  - Ping sweep / port scan: outside (0) -> dmz (50) is denied by default; OUTSIDE_IN opens only TCP 80
+    to the web server, so nmap sees no host replying to ICMP and only 80/tcp open (rest filtered,
+    silently dropped). "icmp deny any outside" stops FW1's own outside interface answering pings.
+  - "inspect icmp" lets replies to pings started from the dmz/inside come back (needed when the web
+    server or Q3 PCs ping 8.8.8.8). It does not open pings started from outside.
+  - Slowloris holds many fully open, slow HTTP connections from one client: "per-client-max 10" caps
+    concurrent connections per source IP to the web server, so one attacker cannot use up the server's
+    connection slots. (embryonic-conn-max / per-client-embryonic-max are the SYN-flood defence and do
+    not stop Slowloris on their own.)
+  - NTP: FW1 authenticates R2 with key 1 = NTP2217.
+
+--- Web server PC-C (Q2, host settings) ---
+  IP 192.168.90.10, mask 255.255.255.224, gateway 192.168.90.1, DNS 8.8.8.8; web service on TCP 80.
+
+-----------------------------------------------------------------------------------------------------
+QUESTION 3 (only the lines added on top of Q1 and Q2; nothing is removed)
+-----------------------------------------------------------------------------------------------------
+
+--- SW2 (Q3) ---
+configure terminal
+interface GigabitEthernet1/0/3
+ description To FW1 E1/3
+ switchport mode access
+ no shutdown
+ exit
+end
+
+--- FW1 (Q3) ---
+configure terminal
+interface Ethernet1/3
+ no switchport
+ nameif inside
+ security-level 100
+ ip address 172.16.30.14 255.255.255.240
+ no shutdown
+ exit
+route inside 10.30.30.0 255.255.255.0 172.16.30.4
+route inside 10.40.40.0 255.255.255.128 172.16.30.4
+end
+write memory
+
+  No FW1 ACL is needed for Q3: inside (100) -> outside (0) and inside (100) -> dmz (50) are allowed by
+  default and the replies come back statefully. So TACACS+ (TCP 49) from R1 172.16.30.1 to the web server
+  192.168.90.10 passes without a rule. 172.16.30.0/28 itself is connected on E1/3, so FW1 reaches R1
+  directly; the VLAN subnets are routed to the DSW uplink VIP .4.
+
+--- R2 (Q3) ---
+configure terminal
+ip route 10.30.30.0 255.255.255.0 192.168.80.2
+ip route 10.40.40.0 255.255.255.128 192.168.80.2
+ip route 172.16.30.0 255.255.255.240 192.168.80.2
+ip access-list standard NAT_INSIDE
+ 30 permit 10.30.30.0 0.0.0.255
+ 40 permit 10.40.40.0 0.0.0.127
+ 50 permit 172.16.30.0 0.0.0.15
+ exit
+ip access-list extended ANTI_SPOOF_OUT
+ 30 permit ip 10.30.30.0 0.0.0.255 any
+ 40 permit ip 10.40.40.0 0.0.0.127 any
+ 50 permit ip 172.16.30.0 0.0.0.15 any
+ exit
+end
+
+  (The new ANTI_SPOOF_OUT entries get sequence numbers 30-50 so they land before "100 deny ip any any".
+   Without them the Q1 PCs would be dropped as "spoofed" and Q3 fails. 172.16.30.0/28 is included so
+   R1/DSW-sourced traffic, e.g. a test ping from a DSW, also gets out and back.)
+
+--- DSW1 (Q3) ---
+configure terminal
+ip route 0.0.0.0 0.0.0.0 172.16.30.14
+end
+
+--- DSW2 (Q3) ---
+configure terminal
+ip route 0.0.0.0 0.0.0.0 172.16.30.14
+end
+
+--- R1 (Q3) ---
+configure terminal
+ip route 0.0.0.0 0.0.0.0 172.16.30.14
+username admin privilege 15 secret Local2217
+aaa new-model
+tacacs server TACSRV
+ address ipv4 192.168.90.10
+ key TAC2217
+ exit
+ip tacacs source-interface GigabitEthernet0/0/1
+aaa authentication login CONSOLE_AUTH group tacacs+ local
+line console 0
+ login authentication CONSOLE_AUTH
+ exit
+end
+
+  Notes:
+  - The local user is created BEFORE "aaa new-model" so you cannot lock yourself out.
+  - "group tacacs+ local": TACACS+ first; local only if the server gives no answer (unreachable,
+    daemon down, timeout). A TACACS+ REJECT (wrong password) does not fall back - that is correct.
+  - No "aaa authorization" / "aaa accounting" lines (paper: none required).
+  - R1's default route sends the TACACS+ packets to FW1 .14; the reply comes back on the connected /28.
+
+--- Web server (Q3, host side, for the demo) ---
+  TACACS+ daemon (e.g. tac_plus) listening on TCP 49 with key = TAC2217 and one test user,
+  e.g. user "tacuser" with a cleartext login password.
+
+
+=====================================================================================================
+3. ASSUMPTIONS (where the paper is open to reading)
+=====================================================================================================
+
+A1  DSW uplinks are routed ports (no switchport) in R1's /28; SW2 stays plain L2 in VLAN 1.
+    Alternative: uplinks as access ports in a transit VLAN with an SVI on each DSW - same result.
+A2  HSRP VIPs = the given gateways (.254, .126); real SVIs .252/.253 and .124/.125.
+    Alternative: SVIs at .1/.2 - fine as long as R1's excluded-address lines match.
+A3  Return route from R1 (and FW1 in Q3) to VLAN 30/40: statics to an uplink HSRP VIP 172.16.30.4.
+    Alternative that is also correct: OSPF on R1, DSW1, DSW2 (network 172.16.30.0 0.0.0.15 area 0 on
+    all three, plus the VLAN subnets on the DSWs with passive-interface Vlan30/Vlan40). It converges
+    slower (40 s dead timer) and FW1 then needs a route via R1 or OSPF itself.
+    WRONG: R1 (or FW1) with a static route to DSW1's own address only, or two equal statics to .2 and .3
+    - the "DSW1 off" DHCP test fails (or half fails).
+A4  Cable pull = only the DSW-SW1 cables (as the paper says). RSTP + the DSW1-DSW2 trunk covers them;
+    HSRP tracking not needed. Tracking of the DSW1 uplink (track 1 ... line-protocol, decrement 20,
+    preempt on both) is optional and harmless. Either with or without it is acceptable.
+A5  STP root DSW1 (primary) / DSW2 (secondary) for both VLANs, matching HSRP active.
+    Alternative: share the load (DSW2 root + active for VLAN 40) - fine if root and HSRP active match per VLAN.
+A6  DHCP snooping runs on VLAN 30 and 40. The starvation-only line (rate limit) is on VLAN 30 ports only;
+    on VLAN 40, snooping is only there to feed DAI. Side effect: the default MAC-address verification
+    also applies in VLAN 40 (a global default, cannot be per VLAN). A static ARP ACL for DAI is not
+    usable because the PCs get DHCP addresses.
+A7  Option 82 fix placed on SW1 ("no ip dhcp snooping information option").
+    Alternative: "ip dhcp relay information trust-all" on DSW1 and DSW2 - also correct.
+A8  DHCP rate limit 10 pps (any small value 5-20 is fine). No port security: rate limit plus MAC
+    verification already stop DHCPig. Adding port security (+ "errdisable recovery cause
+    psecure-violation") is acceptable but extra.
+A9  Err-disable recovery covers both dhcp-rate-limit and arp-inspection (bettercap's net.probe can
+    exceed 15 ARP/s and err-disable the VLAN 40 port; it must come back after 60 s too).
+A10 FW1 zones: E1/1 outside 0, E1/2 dmz 50, E1/3 inside 100. Alternatives:
+    - E1/2 named inside 100 and E1/3 also 100 -> needs "same-security-traffic permit inter-interface"
+      for the TACACS+ path;
+    - E1/3 lower than E1/2 -> needs an inbound ACL on E1/3, e.g. "access-list INSIDE_IN extended permit
+      tcp host 172.16.30.1 host 192.168.90.10 eq tacacs" plus permits for the PCs' Internet traffic.
+A11 FW1 E1/2 = 192.168.90.1 (first usable). Any free host in 192.168.90.0/27 except .10 is fine if the
+    web server's gateway matches.
+A12 FW1 E1/3 = 172.16.30.14 /28. Any free host in .5-.14 is fine; the mask must be /28.
+A13 NAT only on R2 (the paper puts NAT there); FW1 does no NAT, so its ACLs use the real 192.168.90.10.
+A14 Anti-spoofing = inbound extended ACL on R2 G0/0/1 permitting only the internal ranges.
+    Alternatives also accepted: outbound ACL on G0/0/0 allowing only 203.149.210.32/29 as source, or
+    "ip verify unicast source reachable-via rx" on G0/0/1. Whatever is used must still pass FW1's NTP
+    (192.168.80.2) and must be widened in Q3 for the Q1 subnets.
+A15 Slowloris: "set connection per-client-max 10" on the outside interface. Adding "conn-max N" or an
+    idle timeout is acceptable; embryonic limits alone are the SYN-flood answer, not Slowloris.
+A16 Ping sweep / port scan: stateful default deny + OUTSIDE_IN (www only) + "icmp deny any outside".
+    "inspect icmp" is for outbound pings only.
+A17 Web service = HTTP 80 only. If the examiner's server uses HTTPS, add "eq https" lines to both ACLs.
+A18 NTP source 216.239.35.0 (time.google.com, rack-proven). Alternative: a pool.ntp.org name with
+    "ip name-server 8.8.8.8" and "ip domain lookup".
+A19 R1 uses a default route to FW1 in Q3 (a /27 route to 192.168.90.0 is also fine). The DSWs route to
+    FW1 directly, not via R1.
+A20 TACACS+: method list name, local user name and password are free choices. "aaa new-model" also
+    makes the vty lines use the local user database; the lab management port G0/1/1 is left alone.
+A21 Hostnames are set; nothing else from the module (native VLAN, BPDU guard, IPSG, port security,
+    no ip unreachables, Null0 routes, SSH) - the paper deducts marks for dumping.
+
+
+=====================================================================================================
+4. TEST LIST (what to type, what it must show)
+=====================================================================================================
+
+Before the Q1 demo: plug the PCs in after SW1's security is on, or run "ipconfig /release" then
+"ipconfig /renew", so SW1 has a snooping binding for each PC (DAI needs it for the VLAN 40 PC).
+
+--- Q1 ---
+T1  DHCP in VLAN 30 (PC on SW1 G1/0/1-10, e.g. G1/0/5)
+    PC:  ipconfig /release ; ipconfig /renew ; ipconfig /all
+         -> IPv4 10.30.30.x (x in 1-251), mask 255.255.255.0, gateway 10.30.30.254, DNS 8.8.8.8,
+            DHCP Server 172.16.30.1
+    R1:  show ip dhcp binding            -> lease 10.30.30.x with the PC's MAC
+    SW1: show ip dhcp snooping binding   -> entry 10.30.30.x, VLAN 30, Gi1/0/5, dhcp-snooping
+
+T2  DHCP in VLAN 40 (move the PC to G1/0/12-22, e.g. G1/0/15)
+    PC:  ipconfig /renew ; ipconfig /all
+         -> 10.40.40.x (x in 1-123), mask 255.255.255.128, gateway 10.40.40.126, DNS 8.8.8.8
+    SW1: show ip dhcp snooping binding   -> entry 10.40.40.x, VLAN 40, Gi1/0/15
+
+T3  Communicate in the network
+    PC-A (VLAN 30): ping 10.30.30.254 ; ping 172.16.30.1 ; ping <PC-B 10.40.40.x>   -> all reply
+    R1:  show ip route   -> S 10.30.30.0/24 [1/0] via 172.16.30.4 ; S 10.40.40.0/25 [1/0] via 172.16.30.4
+                           C 172.16.30.0/28 GigabitEthernet0/0/1
+
+T4  Baseline redundancy state
+    DSW1: show standby brief
+          Vl30  30 110 P Active  local         10.30.30.253  10.30.30.254
+          Vl40  40 110 P Active  local         10.40.40.125  10.40.40.126
+          Gi1/0/1 1 110 P Active local         172.16.30.3   172.16.30.4
+    DSW2: show standby brief  -> same three groups, priority 100, P, state Standby
+    SW1:  show spanning-tree vlan 30   (and vlan 40)
+          -> Gi1/0/23 Root FWD ; Gi1/0/24 Altn BLK ; root ID = DSW1's bridge ID
+    DSW1: show spanning-tree vlan 30   -> "This bridge is the root"
+    SW1:  show interfaces trunk        -> Gi1/0/23, Gi1/0/24 trunking, VLANs 30,40 allowed and active
+
+T5  DSW1 down (power off DSW1, or unplug its power)
+    PC: keep "ping -t 10.30.30.254" running -> a few timeouts (about 10 s HSRP hold) then replies again
+    DSW2: show standby brief -> Vl30, Vl40 and Gi1/0/1 groups all Active
+    SW1:  show spanning-tree vlan 30 -> Gi1/0/24 Root FWD
+    PC: ipconfig /release ; ipconfig /renew -> gets an address again (relayed by DSW2, giaddr .253/.125)
+    R1: show ip dhcp binding -> lease present; ping from PC to 172.16.30.1 and to the other VLAN works
+    (Power DSW1 back on: preempt makes DSW1 Active again.)
+
+T6  One DSW-SW1 cable pulled
+    a) Pull DSW1 G1/0/11 <-> SW1 G1/0/23:
+       SW1:  show spanning-tree vlan 30 -> Gi1/0/24 Root FWD
+       DSW1: show standby brief -> still Active (its SVIs stay up through the DSW1-DSW2 trunk)
+       PC:   ipconfig /renew -> address obtained; ping 10.30.30.254, 172.16.30.1, other VLAN -> replies
+    b) Restore, then pull DSW2 G1/0/11 <-> SW1 G1/0/24: no change; renew and pings still work.
+
+T7  DHCP starvation, VLAN 30 (attacker on G1/0/1-10, DHCPig "DHCP Exhaustion" on eth0)
+    SW1 console within a second or two:
+       %...DHCP_SNOOPING-4-DHCP_SNOOPING_ERRDISABLE_WARNING: DHCP Snooping received N DHCP packets on interface Gi1/0/x
+       %PM-4-ERR_DISABLE: dhcp-rate-limit error detected on Gi1/0/x, putting Gi1/0/x in err-disable state
+    SW1: show interfaces status err-disabled -> Gi1/0/x  err-disabled  dhcp-rate-limit
+    R1:  show ip dhcp pool VLAN30 -> "Leased addresses" stays small (pool not exhausted)
+    About 60 s later: %PM-4-ERR_RECOVER: Attempting to recover from dhcp-rate-limit err-disable state on Gi1/0/x
+    SW1: show errdisable recovery -> dhcp-rate-limit Enabled, arp-inspection Enabled, "Timer interval: 60 seconds"
+    SW1: show ip dhcp snooping
+       -> Switch DHCP snooping is enabled ; configured on VLANs 30,40 ; Insertion of option 82 is disabled ;
+          Verification of hwaddr field is enabled ;
+          Gi1/0/1..10  Trusted no   Rate limit 10 ; Gi1/0/23-24 Trusted yes  Rate limit unlimited
+    A normal PC on VLAN 30 still gets an address during/after the attack (R1 clear ip dhcp binding * if a
+    test run before the defence used up the pool).
+
+T8  ARP poisoning, VLAN 40 (bettercap on G1/0/12-22; victim PC-B in VLAN 40)
+    bettercap: set arp.spoof.targets <PC-B IP> ; set arp.spoof.fullduplex true ; arp.spoof on
+    SW1 console: %SW_DAI-4-DHCP_SNOOPING_DENY: 1 Invalid ARPs (Res) on Gi1/0/y, vlan 40.([attacker-mac/10.40.40.126/...])
+    SW1: show ip arp inspection statistics vlan 40 -> Dropped and DHCP Drops counters rising
+    SW1: show ip arp inspection vlan 40 -> Configuration Enabled, Operation Active
+    SW1: show ip arp inspection interfaces -> Gi1/0/12-22 Untrusted 15 pps ; Gi1/0/23-24 Trusted
+    PC-B: arp -a -> 10.40.40.126 still = 00-00-0c-9f-f0-28 (HSRP v2 group 40 virtual MAC), not the attacker
+    If the attacker floods ARP (> 15 pps, e.g. net.probe): %PM-4-ERR_DISABLE: arp-inspection error detected
+    on Gi1/0/y ... and %PM-4-ERR_RECOVER after 60 s.
+
+T9  "Only" scope proof
+    SW1: show ip arp inspection vlan 30 -> Configuration Disabled
+    SW1: show running-config | include limit rate
+         -> "ip dhcp snooping limit rate 10" only under Gi1/0/1-10 ; "ip arp inspection limit rate 15"
+            only under Gi1/0/12-22
+
+--- Q2 ---
+T10 Base
+    FW1: show nameif -> Ethernet1/1 outside 0 ; Ethernet1/2 dmz 50 (Vlan1 has no name)
+    FW1: show route  -> S* 0.0.0.0 0.0.0.0 via 192.168.80.1, outside
+    FW1: show running-config nat -> empty
+    R2:  show ip interface brief -> G0/0/0 172.17.9.17 up/up ; G0/0/1 192.168.80.1 up/up
+    R2:  show ip route -> S* 0.0.0.0/0 via 172.17.9.18 ; S 192.168.90.0/27 via 192.168.80.2
+
+T11 Internet from the web server
+    Web server: ping 8.8.8.8 -> replies ; nslookup / browse any site -> works
+    R2:  show ip nat translations
+         -> ---  203.149.210.38      192.168.90.10      ---   ---      (static)
+            icmp 203.149.210.38:n    192.168.90.10:n    8.8.8.8:n  8.8.8.8:n
+    FW1: show conn -> ICMP / UDP 53 / TCP connections dmz 192.168.90.10 -> outside
+
+T12 Web from outside
+    External host: browse http://203.149.210.38 -> web page loads
+    R2:  show ip nat translations -> tcp 203.149.210.38:80  192.168.90.10:80  <ext-ip>:port  <ext-ip>:port
+    FW1: show access-list OUTSIDE_IN -> permit tcp any host 192.168.90.10 eq www (hitcnt rising)
+
+T13 NAT pool = first four usable
+    R2: show ip nat statistics
+        -> outside GigabitEthernet0/0/0, inside GigabitEthernet0/0/1 ;
+           access-list NAT_INSIDE pool PUBLIC_POOL ... start 203.149.210.33 end 203.149.210.36,
+           type generic, total addresses 4
+    R2: show ip nat translations -> R2's NTP: udp 203.149.210.33:123  192.168.80.1:123  216.239.35.0:123 ...
+        (in Q3 the PCs show up as 203.149.210.33-.36:port)
+
+T14 NTP (allow 5-10 min after config)
+    R2:  show ntp associations -> *~216.239.35.0  .GOOG.  1  ... reach 377 (or rising)
+    R2:  show ntp status       -> Clock is synchronized, stratum 2, reference is 216.239.35.0
+    FW1: show ntp associations -> *~192.168.80.1  216.239.35.0  2 ...
+    FW1: show ntp associations detail -> 192.168.80.1 configured, authenticated, our_master, sane, valid, stratum 2
+    FW1: show ntp status       -> Clock is synchronized, stratum 3, reference is 192.168.80.1
+    FW1: show clock / R2: show clock -> same time
+    (Proof of the key: change FW1's key to a wrong string -> association loses "authenticated" and the
+     clock does not sync; put NTP2217 back.)
+
+T15 Slowloris (external attacker)
+    slowhttptest -c 1000 -H -i 10 -r 200 -t GET -u http://203.149.210.38/ -x 24 -p 3
+    -> slowhttptest status keeps "service available: YES"; external user browse still loads the page
+    FW1: show service-policy interface outside
+         -> Service-policy: SLOWLORIS_POLICY / Class-map: SLOWLORIS_CLASS /
+            Set connection policy: per-client-max 10 ... current conns <=10 per client, drop counter rising
+    FW1: show conn address <attacker-ip> -> no more than 10 connections to 192.168.90.10:80
+
+T16 Ping sweep / port scan (external attacker)
+    nmap -sn 203.149.210.32/29     -> "8 IP addresses (0 hosts up)"
+    nmap -Pn 203.149.210.38        -> 80/tcp open http ; all other ports filtered (no response)
+    sudo nmap -PE -sn 203.149.210.38 -> host down
+    FW1: show access-list OUTSIDE_IN -> only the www line has hits
+    FW1: show running-config icmp -> icmp deny any outside
+    R2:  ping 192.168.80.2 -> fails (expected: FW1 does not answer pings on outside)
+
+T17 IP spoofing out to the Internet (from inside, e.g. the web server running Kali)
+    sudo hping3 -1 -a 1.2.3.4 -c 5 8.8.8.8      (spoofed source)
+    R2:  show ip access-lists ANTI_SPOOF_OUT -> 100 deny ip any any log (5 matches) ;
+                                                10 permit ip 192.168.90.0 0.0.0.31 any (matches for real traffic)
+    R2 console: %SEC-6-IPACCESSLOGDP: list ANTI_SPOOF_OUT denied icmp 1.2.3.4 -> 8.8.8.8 ...
+    Real traffic (ping 8.8.8.8 with the real address) still works.
+
+--- Q3 ---
+T18 Join
+    FW1: show nameif -> Ethernet1/3 inside 100
+    FW1: show route  -> S 10.30.30.0 255.255.255.0 via 172.16.30.4, inside ;
+                        S 10.40.40.0 255.255.255.128 via 172.16.30.4, inside ;
+                        C 172.16.30.0 255.255.255.240 inside
+    FW1: ping inside 172.16.30.1 ; ping inside 172.16.30.4 -> replies
+    R2:  show ip route -> S 10.30.30.0/24, S 10.40.40.0/25, S 172.16.30.0/28 via 192.168.80.2
+    DSW1/DSW2: show ip route -> S* 0.0.0.0/0 [1/0] via 172.16.30.14
+
+T19 PCs to the Internet
+    PC-A (VLAN 30) and PC-B (VLAN 40): ping 8.8.8.8 -> replies ; browse a site -> loads
+    PC: tracert 8.8.8.8 -> 10.x.x.252/.124 (DSW1), 192.168.80.1 (R2), 172.17.9.18 ... (FW1 is not a hop:
+        the ASA does not decrement TTL by default)
+    R2: show ip nat translations -> icmp 203.149.210.3[3-6]:n  10.30.30.x:n  8.8.8.8:n ...
+    R2: show ip access-lists ANTI_SPOOF_OUT -> lines 30/40 have matches, line 100 not for PC traffic
+    FW1: show conn -> inside 10.30.30.x / 10.40.40.x to outside
+    Optional: power off DSW1 again -> PCs still reach 8.8.8.8 (FW1/R1 routes follow VIP .4 to DSW2)
+
+T20 TACACS+ console login on R1 (TACACS+ daemon running on the web server, key TAC2217)
+    R1: test aaa group tacacs+ tacuser <password> legacy -> "User was successfully authenticated."
+    R1: show tacacs -> Server address 192.168.90.10, port 49, Socket opens > 0, Total Packets Sent/Recv > 0
+    R1: show aaa servers -> TACACS+ 192.168.90.10 State current UP
+    R1 console: exit, press Enter -> "Username:" -> tacuser / its password -> logged in
+    Web server daemon log shows the login from 172.16.30.1
+    FW1: show conn -> TCP inside 172.16.30.1:port dmz 192.168.90.10:49
+    (debug aaa authentication shows method=TACACS+)
+
+T21 Local fallback
+    Stop the daemon on the web server (or unplug FW1 E1/2 / E1/3), then at R1 console:
+    exit -> Username: admin / Local2217 -> logged in after the TACACS+ timeout (about 5 s)
+    R1: show tacacs -> Socket errors / timeouts / failed connect attempts counted
+    Also show: a wrong TACACS+ password while the server is UP is rejected (no local fallback), which is
+    the correct method-list behaviour.
+
+
+=====================================================================================================
+5. QUICK CHECKS FOR A TOOL OUTPUT (must match, or the demo fails)
+=====================================================================================================
+ - R1 pools: 10.30.30.0/24 gw .254, 10.40.40.0/25 gw .126, DNS 8.8.8.8; exclusions cover SVIs + VIPs.
+ - DSW SVIs: ip helper-address 172.16.30.1 on BOTH DSWs, both VLANs. HSRP v2, DSW1 priority 110 + preempt.
+ - R1 (and FW1 in Q3) return routes must survive DSW1 off: HSRP VIP on the uplinks, or OSPF. A static to
+   172.16.30.2 only = FAIL on "DSW1 off".
+ - DSW1-DSW2 G1/0/24 and DSW-SW1 links: trunks carrying 30,40 (both ends "switchport mode trunk").
+ - SW1: snooping on VLAN 30 AND 40, rate limit only on G1/0/1-10, DAI only on VLAN 40, trust on G1/0/23-24
+   for both, option 82 fix, recovery causes dhcp-rate-limit + arp-inspection, interval 60.
+ - R2: G0/0/0 172.17.9.17/30, G0/0/1 192.168.80.1/30, pool .33-.36 overload, static 192.168.90.10 -> .38,
+   default to 172.17.9.18, route to 192.168.90.0/27 via 192.168.80.2.
+ - R2 NTP: ntp source = inside port, server 216.239.35.0, key + trusted-key, NO "ntp authenticate";
+   NAT ACL must match R2's inside address (else R2 never syncs).
+ - R2 anti-spoof filter must pass 192.168.80.2 (FW1 NTP) and, in Q3, the Q1 subnets.
+ - FW1: Vlan1 name cleared, clear configure nat, E1/2 "no switchport", outside ACL only www to
+   192.168.90.10, icmp deny any outside, per-client-max on a class for the web traffic applied on outside,
+   NTP with key 1 / NTP2217 / authenticate / server 192.168.80.1 key 1 source outside.
+ - Q3: FW1 E1/3 in 172.16.30.0/28 (/28 mask), inside security higher than dmz (or an ACL permitting TCP 49),
+   routes to the VLAN subnets; DSWs + R1 default to FW1 E1/3; R2 routes + NAT ACL + anti-spoof ACL widened.
+ - R1 TACACS+: server 192.168.90.10 key TAC2217, "aaa authentication login <list> group tacacs+ local"
+   applied on line console 0, a local user exists, no authorization/accounting.

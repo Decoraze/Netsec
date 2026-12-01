@@ -92,3 +92,8 @@
   - Checks: "The question asks for this, but it is not set yet: ..." (the question reader is run on a copy; anything it would still set is listed). Catches a defence pasted before its device was drawn (Set 3 Slowloris, 1 Dec).
   - Checks: warning when a router reaches a PC VLAN through two L3 switches by equal static routes and one switch has a single cable into that VLAN (PY2 / Set 3 shape): pulling only that cable can drop replies; tick OSPF.
   - Configs unchanged on every regression paper; the new warning appears on PY2 and Set 3 Q1 only.
+- 11:30 (from the Set 3 and Paper D agent checks):
+  - With OSPF ticked and HSRP, a warning tells you to tick "Cable-pull tracking" too: without it, pulling only the active switch's uplink leaves it active with no route out (PCs get DHCP but cannot ping past the gateway). The static-route warning now names both ticks.
+  - Question reader: the TACACS+/RADIUS act now says "(already set)" when nothing changes, so the question check no longer warns about AAA forever.
+  - Explain rows: snooping rows only for VLANs that really use DHCP (otherwise "on only because DAI / IP Source Guard read its table"); DAI says ARP ACL first, then the snooping table; root primary no longer claims it stops an attacker taking the root; AAA says "Console logins" when the list is on line con only.
+  - Configs unchanged on every regression paper.

@@ -150,8 +150,8 @@ function detect(st,raw){ var acts=[], hints=[], t=String(raw||'').replace(/[–�
   while((m=ra.exec(t))){ var dA=nearest(m.index,isCfg,200,90)||only(st.devices.filter(isCfg)); if(!dA){ hints.push(m[0]+' mentioned: tick AAA on the device by hand.'); continue; }
     var a=(aaaDev[dA.id]=aaaDev[dA.id]||{d:dA,tac:false,rad:false,pos:m.index}); if(/tacacs/i.test(m[0])) a.tac=true; else a.rad=true; }
   Object.keys(aaaDev).forEach(function(id){ var a=aaaDev[id], win=t.slice(Math.max(0,a.pos-140),a.pos+160).toLowerCase(), con=/console/.test(win), vty=/\bssh\b|\bvty\b|telnet|remote/.test(win), scope=(con&&!vty)?'con':(vty&&!con)?'vty':'all', srv=(a.tac&&a.rad)?'both':a.rad?'rad':'tac', o=JSON.parse(JSON.stringify(a.d.cfg.t3.aaa));
-    a.d.cfg.t3.aaa.on=true; a.d.cfg.t3.aaa.srv=srv; a.d.cfg.t3.aaa.scope=scope;
-    acts.push({label:a.d.name+' → '+(srv==='both'?'TACACS+ then RADIUS':srv==='rad'?'RADIUS':'TACACS+')+', '+(scope==='con'?'console only':scope==='vty'?'vty (SSH) only':'console + vty'),undo:function(){ a.d.cfg.t3.aaa=o; }}); });
+    var same=!!(o.on&&o.srv===srv&&o.scope===scope); a.d.cfg.t3.aaa.on=true; a.d.cfg.t3.aaa.srv=srv; a.d.cfg.t3.aaa.scope=scope;
+    acts.push({label:a.d.name+' → '+(srv==='both'?'TACACS+ then RADIUS':srv==='rad'?'RADIUS':'TACACS+')+', '+(scope==='con'?'console only':scope==='vty'?'vty (SSH) only':'console + vty')+(same?' (already set)':''),undo:same?null:function(){ a.d.cfg.t3.aaa=o; }}); });
   var rs2=/\bssh\b|secure\s+remote\s+(?:access|management)/gi, sshSeen={};
   while((m=rs2.exec(t))){ var dS=nearest(m.index,isCfg,160,90); if(dS&&!sshSeen[dS.id]){ sshSeen[dS.id]=1; tick(dS.cfg,'t3.ssh.on',true,dS.name+' → SSH'); } }
   if(/redundan|is down|cable[^.]{0,30}(?:pull|remov|unplug|disconnect)/i.test(t)) hints.push('Redundancy: the tool ticks it by itself when two L3 switches share the VLANs or the switches form a loop.');

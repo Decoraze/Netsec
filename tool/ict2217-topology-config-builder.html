@@ -206,6 +206,9 @@ kbd{font:11px var(--mono);border:1px solid #b9c2cf;border-bottom-width:2px;borde
 /* dark mode: the whole page is inverted with the hues kept, so every colour (canvas icons, tags, warnings) stays readable */
 html[data-theme="dark"]{background:#fff;filter:invert(.9) hue-rotate(180deg)}
 html[data-theme="dark"] img,html[data-theme="dark"] video{filter:invert(1) hue-rotate(180deg)}
+/* dark aquamarine instead of black: a light tint is mixed in before the inversion (#aeeae4 inverts to about #0f3f3b) */
+html[data-theme="dark"] body::after{content:"";position:fixed;inset:0;background:#aeeae4;mix-blend-mode:darken;pointer-events:none;z-index:9999}
+html[data-theme="dark"] .warn,html[data-theme="dark"] .okb,html[data-theme="dark"] .tag,html[data-theme="dark"] #err{position:relative;z-index:10000}
 
 </style>
 </head>

@@ -147,3 +147,4 @@
   - Typed Appendix A: warns when the edge address is the network/broadcast address or sits inside the public block.
   - Regression: configs identical to 61d372b on all 1,637 states; sheet reader unchanged; all page tests pass.
 - 17:35 (asked for by Aurelius): Dark mode / Light mode button in the top bar. Display only (the page is inverted with hues kept); remembered per browser; light by default.
+- 17:50 (Aurelius): dark mode background is dark aquamarine (about #0f3f3b) instead of black; warning boxes keep their colour. Display only.

@@ -13,7 +13,7 @@ function helpHtml(){ return '<h3>How to use it</h3><ol class="steps"><li><b>Drag
   '<p class="h">Keys: <kbd>C</kbd> cable · <kbd>Esc</kbd> stop · <kbd>Delete</kbd> remove · <kbd>Ctrl</kbd>+<kbd>Z</kbd> undo. Double-click a device to rename it.</p>'+
   '<p class="h">Only what you tick is written, plus what it needs to work. Lines the tool added for you are listed under Results → Checks.</p>'; }
 function swPanel(d){ var isL3=d.type==='l3sw', s='';
-  (d.cfg.ranges||[]).forEach(function(r,i){ var p='D.cfg.ranges.'+i; s+='<div class="rng"><div class="row">'+tx(p+'.ports','Ports','G1/0/2-11')+tx(p+'.vlan','VLAN','10','v')+'<button class="sm dng" data-act="delRange:'+i+'" title="Remove this range" aria-label="Remove range">✕</button></div><div class="defs">'+DEFS.map(function(x){ return ck(p+'.d.'+x[0],x[1]); }).join('')+'</div></div>'; });
+  (d.cfg.ranges||[]).forEach(function(r,i){ var p='D.cfg.ranges.'+i; s+='<div class="rng"><div class="row">'+tx(p+'.ports','Ports','G1/0/2-11')+tx(p+'.vlan','VLAN','10','v')+'<button class="sm dng" data-act="delRange:'+i+'" title="Remove this range" aria-label="Remove range">✕</button></div><div class="defs">'+DEFS.map(function(x){ return ck(p+'.d.'+x[0],x[1]); }).join('')+'</div>'+ck(p+'.noNet','No Internet for this VLAN (ACL on its gateway)')+'</div>'; });
   s+='<button data-act="addRange" class="pri sm">+ Add port range</button><p class="h">Tick a defence only on the range (VLAN) the question names. What it needs (snooping, trust on uplinks, port security) is added for you.</p>';
   var h=det('rng','Port ranges, VLANs and Layer-2 defences',true,s), w='';
   w+=ck('D.cfg.dtag','Double tagging defence (unused native VLAN on all trunks)')+ck('D.cfg.unusedShut','Shut the unused ports')+ck('D.cfg.stpRoot','Make this switch the spanning-tree root')+(isL3?'':ck('D.cfg.rootGuard','Root guard on the downlinks to other L2 switches'));
@@ -50,6 +50,7 @@ function fwPanel(d){ var zl=R&&R.C?R.C.zlist(d):[], z='<table><tr><th>Port</th><
   return det('zones','Zones (nameif + security level)',true,z)+det('fwt','Firewall tasks',true,b); }
 function hostPanel(d){ var b='<div class="defs">'+ROLES.map(function(x){ return ck('D.cfg.roles.'+x[0],x[1]); }).join('')+'</div>';
   if(d.cfg.roles.web) b+=ck('D.cfg.webPublic','Outside users can visit it (static NAT + firewall permit)');
+  b+=ck('D.cfg.noNet','No Internet for this PC (fixed address only; for a DHCP PC tick it on its port range)');
   b+='<p class="h">Servers are never configured. Their roles tell the tool which relay, permit, NAT and route lines the other devices need.</p>';
   var m=sl('D.cfg.mode','Address',[['auto','Auto (DHCP in a PC VLAN, static elsewhere)'],['dhcp','DHCP client'],['static','Static']])+'<p class="h">Type a static IP in the addressing grid (step 2).</p>';
   if(d.type==='attacker') return '<p class="h">Attackers are not configured. Cable it where the attack comes from (a switch port inside, or next to the ISP outside).</p>';

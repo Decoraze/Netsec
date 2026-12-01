@@ -174,6 +174,21 @@ function detect(st,raw){ var acts=[], hints=[], t=String(raw||'').replace(/[–�
   if(/redundan|is down|cable[^.]{0,30}(?:pull|remov|unplug|disconnect)/i.test(t)) hints.push('Redundancy: the tool ticks it by itself when two L3 switches share the VLANs or the switches form a loop.');
   if(/surf the internet|access the internet|reach the internet/i.test(t)) hints.push('Internet access: NAT and routes are written automatically once an ISP is cabled to the edge device.');
   if(/syslog|\bntp\b|netflow|parser view|privilege level|out-of-band|\bvrf\b/i.test(t)) hints.push('Syslog / NTP / NetFlow / views / privilege / VRF mentioned: tick them under Topic 3 on the device.');
+  /* "PC-B must not be able to access the Internet", "VLAN 40 cannot reach the Internet": tick "No Internet" on its port range (or on a fixed-address PC) */
+  (function(){ var NEG=/\b(?:not|cannot|can't|unable|denied|blocked|prevent(?:ed)?\s+from|restricted\s+from|disallowed|no access)\b/i, rn=/[^.]*\binternet\b[^.]*/gi, mm;
+    function hostRange(h){ var hit=null; st.cables.forEach(function(c){ if(hit) return; var me=c.a.dev===h.id?c.a:(c.b.dev===h.id?c.b:null), ot=me===c.a?c.b:c.a; if(!me) return; var sw=st.devices.filter(function(x){return x.id===ot.dev;})[0]; if(!sw||!isSwitch(sw)) return;
+        (sw.cfg.ranges||[]).forEach(function(r,i){ var pr=parseRange(r.ports); if(!hit&&pr&&!pr.bad&&pr.ports.indexOf(expandPort(ot.port))>=0) hit={sw:sw,r:r}; }); }); return hit; }
+    while((mm=rn.exec(t))){ var sen=mm[0]; if(!NEG.test(sen)) continue;
+      sen.split(/,|;|\bbut\b|\bwhile\b|\bwhereas\b|\bhowever\b|\bexcept\b/i).forEach(function(cl){ if(!NEG.test(cl)||/spoof|attack|from the internet|outside users|external|do not remove/i.test(cl)) return;
+        var done=false, vr=/\bvlan\s*(\d+)/gi, vm;
+        while((vm=vr.exec(cl))){ var v=vm[1]; st.devices.forEach(function(sw){ if(!isSwitch(sw)) return; (sw.cfg.ranges||[]).forEach(function(r){ if(String(r.vlan)===v){ tick(r,'noNet',true,sw.name+' / VLAN '+v+' → No Internet'); done=true; } }); }); }
+        st.devices.forEach(function(h){ if(!isHost(h)||h.type==='attacker') return; if(!new RegExp('(^|[^\\w-])'+h.name.replace(/[-]/g,'\\-')+'(?![\\w-])','i').test(cl)) return;
+          var fixed=st.addr[h.id+'|NIC']&&st.addr[h.id+'|NIC'].ip, hr=hostRange(h);
+          if(fixed||(!hr&&h.type==='server')){ tick(h.cfg,'noNet',true,h.name+' → No Internet'); done=true; return; }
+          if(hr){ tick(hr.r,'noNet',true,hr.sw.name+' / VLAN '+hr.r.vlan+' ('+h.name+'\'s ports) → No Internet'); done=true; return; }
+          hints.push(h.name+' must not reach the Internet: tick "No Internet for this VLAN" on its port range by hand.'); done=true; });
+        if(!done) hints.push('"No Internet" mentioned: tick it on the right port range (or on a fixed-address PC) by hand.'); }); }
+    var on=/[^.]*\bonly\b[^.]*\b(?:access|reach|use|browse)\b[^.]*\binternet\b[^.]*/i.exec(t); if(on&&!/spoof|attack/i.test(on[0])) hints.push('"Only … can access the Internet": tick "No Internet" on the port ranges of the other PCs.'); })();
   /* the recovery sentence covers every switch this question puts a defence on */
   if(rv) Object.keys(defSw).forEach(function(k){ var dz=defSw[k]; if(String(dz.cfg.errSec||'')!==String(rv[1])) tick(dz.cfg,'errSec',String(rv[1]),dz.name+': auto-recover after '+rv[1]+' s'); });
   var ips=[], ri=/\b(\d{1,3}(?:\.\d{1,3}){3})\s*\/\s*(\d{1,2})\b/g; while((m=ri.exec(t))){ var c=mk(m[1],+m[2]); if(c) ips.push(c); }

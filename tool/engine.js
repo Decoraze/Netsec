@@ -83,12 +83,12 @@ function t3def(){ return {
   syslog:{on:false,level:'informational',ts:false,server:'',src:''},
   netflow:{on:false,port:'',both:false,tos:false,ifin:false,collector:'',udp:'2055',v9:true,src:''},
   vrf:{on:false,port:'',ip:'',svc:false} }; }
-function rangeDef(){ return {ports:'',vlan:'',d:{mac:false,dtp:false,bpdu:false,starv:false,rogue:false,dai:false,ipsg:false,ipsgm:false}}; }
+function rangeDef(){ return {ports:'',vlan:'',noNet:false,d:{mac:false,dtp:false,bpdu:false,starv:false,rogue:false,dai:false,ipsg:false,ipsgm:false}}; }
 function cfgDef(type){
   if(type==='l2sw'||type==='l3sw') return {ranges:[],psMax:'',psViol:'shutdown',psSticky:false,starvRate:'10',daiRate:'',snoopMac:false,errSec:'',dtag:false,nativeVlan:'',rootGuard:false,stpRoot:false,unusedShut:false,unusedVlan:'',staticHosts:[],mgmtVlan:'',mgmtIp:'',dhcpServer:false,ecMode:'active',opt82:'switch',stpPrio:'',spanSrc:'',spanDst:'',acls:[],extra:'',t3:t3def()};
   if(type==='router') return {noNat:false,natNoOverload:false,dhcpServer:false,smurf:false,antiSpoof:false,edgeIn:false,bogonIn:false,patIf:false,acls:[],extra:'',t3:t3def()};
   if(type==='fw') return {zones:{},https:false,icmp:'auto',slow:false,syn:false,idle:false,intercept:false,scan:false,shun:false,sameSec:false,synMax:'50',synPer:'5',connMax:'100',connPer:'5',idleT:'0:05:00',acls:[],extra:'',t3:t3def()};
-  if(type==='pc'||type==='server'||type==='attacker') return {roles:{dhcp:false,tacacs:false,radius:false,web:false,dns:false,syslog:false,ntp:false,netflow:false,jump:false},webPublic:true,mode:'auto'};
+  if(type==='pc'||type==='server'||type==='attacker') return {roles:{dhcp:false,tacacs:false,radius:false,web:false,dns:false,syslog:false,ntp:false,netflow:false,jump:false},webPublic:true,mode:'auto',noNet:false};
   return {}; }
 function fill(o,d){ if(o==null||typeof o!=='object') return JSON.parse(JSON.stringify(d)); Object.keys(d).forEach(function(k){ var dv=d[k];
     if(dv!==null&&typeof dv==='object'&&!Array.isArray(dv)) o[k]=fill(o[k],dv); else if(o[k]===undefined) o[k]=Array.isArray(dv)?[]:dv; }); return o; }
@@ -656,6 +656,44 @@ function generate(C){
   function t3merge(K,t3,port,lines,ipLine){ var x=t3&&t3.ifs[port]; if(!x) return ipLine?lines.concat([ipLine]):lines; x.done=true; return lines.concat(x.first,[x.ip||ipLine].filter(Boolean)); }
   function t3rest(K,t3){ if(!t3) return; Object.keys(t3.ifs).forEach(function(p){ var x=t3.ifs[p]; if(x.done) return; A(K,'interface '+p); if(isSwitch(K.d)&&!x.mgmt&&(x.ip||x.first.length)) A(K,' no switchport'); x.first.forEach(function(l){A(K,l);}); if(x.ip) A(K,x.ip); x.lines.forEach(function(l){A(K,l);}); A(K,' no shutdown'); A(K,' exit'); }); }
 
+
+  /* "No Internet" for a VLAN (port-range tick) or a fixed-address host (host tick): an ACL in on each gateway of that subnet.
+     Private destinations (our own networks) and multicast (HSRP / OSPF hellos) stay allowed; anything else from the subnet is dropped. */
+  var NN={}; (function(){ var vs={}; st.devices.forEach(function(d){ (d.cfg.ranges||[]).forEach(function(r){ var v=String(r.vlan||'').trim(); if(r.noNet&&v) vs[v]=1; }); });
+    var hostDone={};
+    C.segs.forEach(function(s){ if(s.kind==='wan') return; var srcs=[], label='';
+      if(s.kind==='vlan'&&s.vlan&&vs[String(s.vlan)]&&s.net){ srcs=[s.net.key]; label='VLAN '+s.vlan; delete vs[String(s.vlan)]; }
+      else { var hn=[]; s.hosts.forEach(function(h){ if(!h.d.cfg||!h.d.cfg.noNet) return; hostDone[h.d.id]=1; var x=C.ip[h.key]; if(x&&x.ip){ srcs.push(x.ip+'/32'); hn.push(h.d.name); } else C.warn(h.d.name+' gets its address by DHCP, so "No Internet" cannot block just this PC (its address can change). Tick "No Internet for this VLAN" on its port range instead.',h.d.name); });
+        label=hn.join(', '); }
+      if(!srcs.length) return;
+      if(!s.rm.length){ C.warn('No Internet for '+label+': no gateway (router, L3 switch or firewall interface) found in that subnet.'); return; }
+      s.rm.forEach(function(m){ (NN[m.d.id]=NN[m.d.id]||[]).push({m:m,s:s,srcs:srcs,label:label}); }); });
+    Object.keys(vs).forEach(function(v){ C.warn('No Internet for VLAN '+v+': that VLAN has no subnet or gateway yet, so nothing was written.'); });
+    st.devices.forEach(function(d){ if(isHost(d)&&d.cfg&&d.cfg.noNet&&!hostDone[d.id]) C.warn(d.name+': "No Internet" is ticked but the PC is not cabled into a subnet yet.',d.name); }); })();
+  function noNet(K,d){ var L=NN[d.id]; if(!L) return; var asa=d.type==='fw';
+    function rulesFor(srcs){ var r=[]; srcs.forEach(function(src){ ['10.0.0.0/8','172.16.0.0/12','192.168.0.0/16','224.0.0.0/4'].forEach(function(dst){ r.push(aclRule('permit ip '+src+' '+dst,asa,false)); }); }); srcs.forEach(function(src){ r.push(aclRule('deny ip '+src+' any',asa,false)); }); return r; }
+    if(asa){ /* firewall: filter on the way OUT of the outside zone, so the security levels between the other zones stay as they are */
+      var srcs=[], labels=[]; L.forEach(function(x){ x.srcs.forEach(function(s0){ if(srcs.indexOf(s0)<0) srcs.push(s0); }); if(labels.indexOf(x.label)<0) labels.push(x.label); });
+      var outs=(C.zlist(d)||[]).filter(function(z){ return z.cls==='outside'||z.level===0; }); if(!outs.length){ C.warn('No Internet for '+labels.join(', ')+': '+d.name+' has no outside zone to filter on.',d.name); return; }
+      var rules=rulesFor(srcs), whyF='No Internet for '+labels.join(', ')+': '+d.name+' drops anything from it that leaves through the outside zone to a public address. Our own (private) networks stay reachable, and the other zones keep their normal security levels';
+      var made=false;
+      outs.forEach(function(z){ var exist=null; K.L.forEach(function(o){ var mm=o.s.match(/^access-group (\S+) out interface (\S+)\s*$/); if(mm&&mm[2]===z.name) exist=mm[1]; });
+        if(exist){ rules.forEach(function(r,i){ A(K,'access-list '+exist+' line '+(i+1)+' extended '+r,i?null:whyF); }); K.ver.push('show access-list '+exist); return; }
+        if(!made){ rules.concat(['permit ip any any']).forEach(function(r,i){ A(K,'access-list NO-INTERNET extended '+r,i?null:whyF); }); made=true; }
+        A(K,'access-group NO-INTERNET out interface '+z.name); });
+      if(made) K.ver.push('show access-list NO-INTERNET'); return; }
+    L.forEach(function(x){ var ifn=expandPort(x.m.port), rules=rulesFor(x.srcs);
+      var why='No Internet for '+x.label+': '+d.name+' (its gateway) drops anything from it to a public address. Our own (private) networks and multicast stay allowed, so DHCP, HSRP, the gateway and the other PCs still work';
+      var exist=null, cur=null; K.L.forEach(function(o){ var s=o.s, mm; if(/^interface /.test(s)){ cur=s.slice(10).trim(); return; } if(!/^\s/.test(s)) cur=null; if(cur===ifn&&(mm=s.match(/^\s+ip access-group (\S+) in\s*$/))) exist=mm[1]; });
+      if(exist){ /* the interface already has an ACL in: put these lines at its top instead of a second ACL */
+        /* free sequence numbers that all land before the list's first "permit ip" line */
+        var used={}, firstIp=Infinity, inL=false, k0=0; K.L.forEach(function(o){ var s=o.s; if(/^ip access-list extended /.test(s)){ inL=(s.slice(24).trim()===exist); return; } if(!inL) return; if(!/^\s/.test(s)||/^\s*exit\s*$/.test(s)){ inL=false; return; }
+          var mq=s.trim().match(/^(\d+)\s+(.*)$/), sq=mq?+mq[1]:(k0+1)*10, body=mq?mq[2]:s.trim(); k0=Math.max(k0,Math.floor(sq/10)); used[sq]=1; if(/^permit ip /.test(body)&&sq<firstIp) firstIp=sq; });
+        var seqs=[], n=1; while(seqs.length<rules.length&&n<firstIp){ if(!used[n]) seqs.push(n); n++; }
+        if(seqs.length<rules.length){ C.warn('No Internet for '+x.label+': no room before the permits of '+exist+' on '+d.name+'. Tick it on another gateway, or add the lines by hand.',d.name); return; }
+        A(K,'ip access-list extended '+exist,why); rules.forEach(function(r,i){ A(K,' '+seqs[i]+' '+r); }); A(K,' exit'); K.ver.push('show access-lists '+exist); return; }
+      var name='NO-INTERNET'+(/^VLAN /.test(x.label)?'-'+x.label.slice(5):'-'+shortPort(x.m.port).replace(/[\/.]/g,'-'));
+      A(K,'ip access-list extended '+name,why); rules.forEach(function(r){ A(K,' '+r); }); A(K,' permit ip any any'); A(K,' exit'); A(K,'interface '+ifn); A(K,' ip access-group '+name+' in'); A(K,' exit'); K.ver.push('show access-lists '+name); }); }
   function acls(K,d){ var asa=d.type==='fw', list=(d.cfg.acls||[]).filter(function(a){return String(a.name||'').trim()&&String(a.rules||'').trim();});
     list.forEach(function(a){ var name=String(a.name).trim().replace(/\s+/g,'-'), std=!asa&&a.kind==='standard', rules=[], bad=[];
       String(a.rules).split(/\r?\n/).forEach(function(l){ if(!l.trim()) return; var r=aclRule(l,asa,std); if(r) rules.push(r); else bad.push(l.trim()); });
@@ -772,7 +810,7 @@ function generate(C){
     if(String(cfg.spanSrc||'').trim()&&String(cfg.spanDst||'').trim()){ A(K,'monitor session 1 source interface '+expandPort(cfg.spanSrc)); A(K,'monitor session 1 destination interface '+expandPort(cfg.spanDst)); K.ver.push('show monitor session 1'); }
     if(isL3){ dhcpPools(K,d); routes(K,d); }
     if(t3){ t3.post.forEach(function(l){A(K,l);}); K.part2=t3.part2; K.ver=K.ver.concat(t3.ver); if(t3.any&&!isL3&&!memOf(d,['mgmt']).length&&t3.flows.length) C.warn(d.name+' has no IP address. Give it a management VLAN and IP (right-click it) so it can reach the server.',d.name); }
-    acls(K,d); extraLines(K,d); A(K,'end'); if(st.opts.save) A(K,'copy running-config startup-config');
+    noNet(K,d); acls(K,d); extraLines(K,d); A(K,'end'); if(st.opts.save) A(K,'copy running-config startup-config');
     if(trunks.length) K.ver.unshift('show interfaces trunk'); if(stp) K.ver.push('show spanning-tree vlan '+(pvl[0]||own[0]||'1')); if(hsrpSegs.length) K.ver.push('show standby brief'); if(routes3) K.ver.unshift('show ip interface brief'); if(rs.length||vl.length) K.ver.unshift('show vlan brief');
     if(transit){ K.ver.push('show interfaces status'); }
     K.ver=uniq(K.ver); return K; }
@@ -842,7 +880,7 @@ function generate(C){
       K.ver.push('show ip nat translations'); }
     routes(K,d);
     if(t3){ t3.post.forEach(function(l){A(K,l);}); K.part2=t3.part2; K.ver=K.ver.concat(t3.ver); }
-    acls(K,d); extraLines(K,d); A(K,'end'); if(st.opts.save) A(K,'copy running-config startup-config'); K.ver.unshift('show ip interface brief'); K.ver=uniq(K.ver); return K; }
+    noNet(K,d); acls(K,d); extraLines(K,d); A(K,'end'); if(st.opts.save) A(K,'copy running-config startup-config'); K.ver.unshift('show ip interface brief'); K.ver=uniq(K.ver); return K; }
 
   /* ---- firewall ---- */
   function genFw(F){ var K=Cfg(F), cfg=F.cfg, zl=C.zlist(F).slice(), x=FX[F.id], r=C.rt[F.id], isEdge=C.edges.indexOf(F)>=0, A0=C.A; K.role='firewall';
@@ -879,7 +917,7 @@ function generate(C){
       if(pt){ A(K,'class-map inspection_default   !PT'); A(K,' match default-inspection-traffic   !PT'); A(K,' exit'); }
       A(K,'policy-map global_policy',w2); A(K,' class inspection_default',w2,true); A(K,'  inspect icmp',w2,true); A(K,'  exit',w2,true); if(!pt) A(K,' exit',w2,true); /* Packet Tracer leaves both levels with one exit */ if(pt) A(K,'service-policy global_policy global   !PT'); }
     var t3=t3asa(C,F,zoneForIp); t3.post.forEach(function(l){A(K,l);}); if(t3.any) C.note(K.name,'Topic 3 on the firewall','These lines use ASA syntax (Master Blocks T2, T8, T9-ASA, T10-B). It differs from the router syntax, so test it on the rack');
-    acls(K,F); extraLines(K,F); A(K,'end'); if(st.opts.save) A(K,'write memory');
+    noNet(K,F); acls(K,F); extraLines(K,F); A(K,'end'); if(st.opts.save) A(K,'write memory');
     K.ver=['show interface ip brief','show nameif','show route'].concat(x.order.length?['show access-list']:[],['show conn'],K.ver,t3.ver); K.ver=uniq(K.ver); return K; }
 
   /* ---- order + build ---- */
@@ -951,6 +989,12 @@ function addrTable(C){ var rows=[];
 /* ===== "Explain to the examiner": plain sentences built from the lines that will be pasted ===== */
 function sayList(configs,CC){ var out=[], seen={};
   function add(t,d,s){ var k=t+'|'+d+'|'+s; if(seen[k]) return; seen[k]=1; out.push({t:t,d:d,s:s}); }
+  /* No Internet ACLs (own list, or lines merged into an existing list) */
+  function nnWho(x){ x=String(x).replace(/^host /,''); var m=x.match(/^(\S+) (\S+)$/); if(!m) return x; var q=m[2].split('.').map(Number), wc=q[0]<128&&q[0]!==255?true:(q[0]===0); var bits=q.reduce(function(a,o){ var c=0; for(var b=o;b;b>>=1) c+=b&1; return a+c; },0); return m[1]+'/'+(wc?32-bits:bits); }
+  configs.forEach(function(K){ var inL=null; K.L.forEach(function(o){ var l=o.s, m;
+      if((m=l.match(/^ip access-list extended (\S+)/))){ inL=(o.auto&&/^No Internet/.test(o.auto))?m[1]:null; return; } if(/^\S/.test(l)) inL=null;
+      if((m=l.match(/^access-list (NO-INTERNET\S*) extended deny ip (.+?) any$/))){ add('No Internet',K.name,'NO-INTERNET on '+K.name+' (out on the outside zone): '+nnWho(m[2])+' may still reach our own private networks, but anything it sends to a public address (the Internet) is dropped. The other zones keep their normal security levels. Show it: ping 8.8.8.8 from that PC fails; show access-list NO-INTERNET counts the drops.'); return; }
+      if(inL&&(m=l.match(/^\s+(?:\d+\s+)?deny ip (\S+ \S+|host \S+) any$/))){ var who=nnWho(m[1]); add('No Internet',K.name,'Access list '+inL+' on '+K.name+' (in on the gateway of '+who+'): that subnet may still reach our own private networks (other PCs, the gateway, the DHCP server) and multicast (HSRP hellos), but anything it sends to a public address is dropped. permit ip any any at the end keeps DHCP requests (source 0.0.0.0) working. Show it: ping 8.8.8.8 from that PC fails, ping the other PC works; show access-lists '+inL+' counts the drops.'); } }); });
   function sp(p){ return String(p||'').replace(/^range\s+/,'').replace(/TenGigabitEthernet/g,'Te').replace(/GigabitEthernet/g,'G').replace(/FastEthernet/g,'Fa').replace(/Ethernet/g,'E').replace(/Port-channel/g,'Po').replace(/\s+-\s+/g,'-').replace(/\s*,\s*/g,', '); }
   function bits(m){ var p=String(m).split('.').map(Number); if(p.length!==4) return null; return p.reduce(function(a,x){ var b=0; while(x&128){ b++; x=(x<<1)&255; } return a+b; },0); }
   function names(a){ return a.length<=1?a.join(''):a.slice(0,-1).join(', ')+' and '+a[a.length-1]; }
@@ -1053,6 +1097,7 @@ function sayList(configs,CC){ var out=[], seen={};
       if(/^ANTI-SPOOF$/i.test(a)) add('IP spoofing out to the Internet',n,'ANTI-SPOOF on '+n+' '+sp(p)+' ('+ag[2]+'): only packets whose source is one of our inside networks may go out. A packet with a forged source address is dropped, so our users cannot attack others with a fake address. Show it: show access-lists ANTI-SPOOF.');
       else if(/^EDGE-IN$/i.test(a)) add('Ping sweep / port scan',n,'EDGE-IN on '+n+' '+sp(p)+' ('+ag[2]+'): from the Internet only web traffic to the server and replies to our own traffic get in; pings and scans are dropped.');
       else if(/^EDGE-ANTISPOOF$/i.test(a)) add('Spoofed sources from the Internet',n,'EDGE-ANTISPOOF on '+n+' '+sp(p)+' ('+ag[2]+'): packets from the Internet that claim a private or reserved source (10/8, 172.16/12, 192.168/16, 127/8 and so on) are dropped. The ISP\'s own address is permitted first so the link still works.');
+      else if(/^NO-INTERNET/i.test(a)) return;
       else add('Access list',n,'Access list '+a+' on '+n+' '+sp(p)+' ('+ag[2]+'), written from the paper\'s rules.'); });
     var db=ifWith(d,/^no ip directed-broadcast/).map(sp); if(db.length) add('Smurf',n,n+' '+names(db)+': no ip directed-broadcast, so a ping sent to a subnet\'s broadcast address is not turned into a broadcast (no smurf amplification).');
   });
@@ -1126,6 +1171,8 @@ function demo(C,configs){ var st=C.st, s1=[], s2=[], proofs=[], hints=[];
       if(d.cfg.smurf) proofs.push({dev:K.name,what:'Smurf attack',cmd:'show ip interface <inside port> | include irected',expect:'Directed broadcast forwarding is disabled',atk:'sudo timeout 10 hping3 -1 --flood -a <victim IP> <subnet broadcast address>',after:'The victim receives no flood of echo replies (Wireshark on the victim: no burst of ICMP replies).',ws:'icmp.type==0'}); }
     var tn=d.cfg.t3; if(tn&&tn.ntp&&tn.ntp.mode&&tn.ntp.mode!=='off') proofs.push({dev:K.name,what:'NTP'+(tn.ntp.auth?' with authentication':''),cmd:'show ntp status',expect:'Clock is synchronized, with a stratum one higher than its server. show ntp associations: a * in front of the server'+(d.type==='fw'?'. On the firewall the * can lag a few minutes behind the status line: it jumps its clock first (seen on rack 1D).':'. Allow 1 to 3 minutes after pasting.'),atk:'',after:'',ws:'ntp'});
     var t=d.cfg.t3; if(t&&t.aaa&&t.aaa.on) proofs.push({dev:K.name,what:'AAA ('+(t.aaa.srv==='rad'?'RADIUS':t.aaa.srv==='both'?'TACACS+ then RADIUS':'TACACS+')+', '+(t.aaa.scope==='con'?'console':t.aaa.scope==='vty'?'vty':'console + vty')+')',cmd:d.type==='fw'?'show aaa-server':'test aaa group '+(t.aaa.srv==='rad'?'radius':'tacacs+')+' <server user> <password> new-code',expect:'User successfully authenticated. Then log out and log in on the '+(t.aaa.scope==='vty'?'SSH session':'console')+' with the server user'}); });
+  configs.forEach(function(K){ var nm=null, who=null; K.L.forEach(function(o){ var m; if(o.auto&&/^No Internet/.test(o.auto)){ m=o.s.match(/^(?:ip access-list extended |access-list )(\S+)/); if(m) nm=m[1]; } if(nm&&!who&&(m=o.s.match(/deny ip (\S+(?: \S+)?) any$/))) who=m[1]; });
+    if(nm) proofs.push({dev:K.name,what:'No Internet'+(who?' ('+(function(x){ x=String(x).replace(/^host /,''); var m=x.match(/^(\S+) (\S+)$/); if(!m) return x; var q=m[2].split('.').map(Number), bits=q.reduce(function(a,o){ var c=0; for(var b=o;b;b>>=1) c+=b&1; return a+c; },0); return m[1]+'/'+(q[0]===255?bits:32-bits); })(who)+')':''),cmd:(K.type==='fw'?'show access-list ':'show access-lists ')+nm,expect:'the deny line counts packets from that subnet to public addresses; the permits for private networks keep working',atk:'From that PC: ping 8.8.8.8 (fails) and ping the other PC (works)'}); });
   if(C.segs.some(function(s){return s.dhcp;})&&st.devices.some(function(d){return d.type==='fw';})&&C.roleIp('dhcp').length) hints.push('If PCs get no lease through the firewall: on the L3 switch run debug ip dhcp server packet, and on the firewall run show conn. The relay sends from the SVI address, so the server needs a gateway (the firewall interface) to answer it.');
   if(C.hsrpPossible&&C.segMode==='off'&&C.segs.some(function(s){return s.kind==='link'&&s.rm.filter(function(m){return m.d.type==='l3sw';}).length===2&&s.rm.length>=3;})) hints.push('The router has one static route through each L3 switch. If one L3 switch is powered off, some replies can still pick the dead one. Set "Uplink HSRP" back to Auto on the L3 switch: the routes then point at one virtual address.');
   if(st.devices.some(function(d){return d.type==='router'&&d.cfg.edgeIn;})) hints.push('With the ping sweep / port scan ACL (EDGE-IN) on a router, test pings from a PC. Pings typed on that router itself can fail, because their replies come back in through the same ACL.');
@@ -1513,6 +1560,21 @@ function detect(st,raw){ var acts=[], hints=[], t=String(raw||'').replace(/[–�
   if(/redundan|is down|cable[^.]{0,30}(?:pull|remov|unplug|disconnect)/i.test(t)) hints.push('Redundancy: the tool ticks it by itself when two L3 switches share the VLANs or the switches form a loop.');
   if(/surf the internet|access the internet|reach the internet/i.test(t)) hints.push('Internet access: NAT and routes are written automatically once an ISP is cabled to the edge device.');
   if(/syslog|\bntp\b|netflow|parser view|privilege level|out-of-band|\bvrf\b/i.test(t)) hints.push('Syslog / NTP / NetFlow / views / privilege / VRF mentioned: tick them under Topic 3 on the device.');
+  /* "PC-B must not be able to access the Internet", "VLAN 40 cannot reach the Internet": tick "No Internet" on its port range (or on a fixed-address PC) */
+  (function(){ var NEG=/\b(?:not|cannot|can't|unable|denied|blocked|prevent(?:ed)?\s+from|restricted\s+from|disallowed|no access)\b/i, rn=/[^.]*\binternet\b[^.]*/gi, mm;
+    function hostRange(h){ var hit=null; st.cables.forEach(function(c){ if(hit) return; var me=c.a.dev===h.id?c.a:(c.b.dev===h.id?c.b:null), ot=me===c.a?c.b:c.a; if(!me) return; var sw=st.devices.filter(function(x){return x.id===ot.dev;})[0]; if(!sw||!isSwitch(sw)) return;
+        (sw.cfg.ranges||[]).forEach(function(r,i){ var pr=parseRange(r.ports); if(!hit&&pr&&!pr.bad&&pr.ports.indexOf(expandPort(ot.port))>=0) hit={sw:sw,r:r}; }); }); return hit; }
+    while((mm=rn.exec(t))){ var sen=mm[0]; if(!NEG.test(sen)) continue;
+      sen.split(/,|;|\bbut\b|\bwhile\b|\bwhereas\b|\bhowever\b|\bexcept\b/i).forEach(function(cl){ if(!NEG.test(cl)||/spoof|attack|from the internet|outside users|external|do not remove/i.test(cl)) return;
+        var done=false, vr=/\bvlan\s*(\d+)/gi, vm;
+        while((vm=vr.exec(cl))){ var v=vm[1]; st.devices.forEach(function(sw){ if(!isSwitch(sw)) return; (sw.cfg.ranges||[]).forEach(function(r){ if(String(r.vlan)===v){ tick(r,'noNet',true,sw.name+' / VLAN '+v+' → No Internet'); done=true; } }); }); }
+        st.devices.forEach(function(h){ if(!isHost(h)||h.type==='attacker') return; if(!new RegExp('(^|[^\\w-])'+h.name.replace(/[-]/g,'\\-')+'(?![\\w-])','i').test(cl)) return;
+          var fixed=st.addr[h.id+'|NIC']&&st.addr[h.id+'|NIC'].ip, hr=hostRange(h);
+          if(fixed||(!hr&&h.type==='server')){ tick(h.cfg,'noNet',true,h.name+' → No Internet'); done=true; return; }
+          if(hr){ tick(hr.r,'noNet',true,hr.sw.name+' / VLAN '+hr.r.vlan+' ('+h.name+'\'s ports) → No Internet'); done=true; return; }
+          hints.push(h.name+' must not reach the Internet: tick "No Internet for this VLAN" on its port range by hand.'); done=true; });
+        if(!done) hints.push('"No Internet" mentioned: tick it on the right port range (or on a fixed-address PC) by hand.'); }); }
+    var on=/[^.]*\bonly\b[^.]*\b(?:access|reach|use|browse)\b[^.]*\binternet\b[^.]*/i.exec(t); if(on&&!/spoof|attack/i.test(on[0])) hints.push('"Only … can access the Internet": tick "No Internet" on the port ranges of the other PCs.'); })();
   /* the recovery sentence covers every switch this question puts a defence on */
   if(rv) Object.keys(defSw).forEach(function(k){ var dz=defSw[k]; if(String(dz.cfg.errSec||'')!==String(rv[1])) tick(dz.cfg,'errSec',String(rv[1]),dz.name+': auto-recover after '+rv[1]+' s'); });
   var ips=[], ri=/\b(\d{1,3}(?:\.\d{1,3}){3})\s*\/\s*(\d{1,2})\b/g; while((m=ri.exec(t))){ var c=mk(m[1],+m[2]); if(c) ips.push(c); }

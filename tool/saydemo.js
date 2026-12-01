@@ -1,0 +1,10 @@
+const { chromium } = require('playwright'); const path=require('path');
+(async()=>{ const b=await chromium.launch(); const p=await b.newPage({viewport:{width:1400,height:1000}}); const errs=[]; p.on('pageerror',e=>errs.push(e.message)); p.on('dialog',d=>d.accept());
+  await p.goto('file://'+path.resolve('ict2217-topology-config-builder.html'));
+  await p.getByText('Past Q1',{exact:true}).first().click(); await p.waitForTimeout(400);
+  await p.locator('[data-tab="Demo"]').click(); await p.waitForTimeout(300);
+  const h=await p.locator('#tabDemo h3').allInnerTexts(); console.log('demo sections:',JSON.stringify(h));
+  const rows=await p.locator('#tabDemo h3:has-text("Explain to the examiner") + p + div tr').count(); console.log('explain rows (incl header):',rows);
+  const el=p.locator('#tabDemo h3:has-text("Explain to the examiner")'); await el.scrollIntoViewIfNeeded(); const bb=await el.boundingBox();
+  await p.screenshot({path:'../rg1201/explain.png',clip:{x:bb.x-10,y:bb.y-10,width:900,height:520}});
+  console.log('errors:',errs.length?errs:'none'); await b.close(); })();

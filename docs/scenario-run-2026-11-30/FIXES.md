@@ -87,3 +87,8 @@
 - Regression: older test scripts, PY1-PY10, Paper D, Sets 1-5, r-scenarios and yesterday's drills give the same output; the only change is the new line in r4 (the management VLAN scenario). UI tests: no page errors.
 - Notes PDF: HSRP block now tagged "Proven on rack 1D" and shows `standby version 2` (the PDF was built before that line was added). DTP, BPDU guard, root guard, Slowloris, SSH, login block, privilege, views, syslog and NetFlow tagged "Lines accepted on rack 1D, not demoed". The management VLAN by-hand block gains the same route line.
 - 10:40 (asked by Aurelius): NTP client on a router gets a button "Use Google time server (216.239.35.0)" under the NTP server IP box. It only fills the box; the engine is unchanged (same engine.js), so every config is unchanged. Test: `tool/ntpbtn.js`.
+- 10:55 (asked / approved by Aurelius):
+  - Verify + demo: new "Explain to the examiner" table (topic, device, what to say), built from the lines that will be pasted: HSRP, tracking, EtherChannel, DHCP server/relay, routes, OSPF, router-on-a-stick, every switch defence, firewall zones/ACL/Slowloris/SYN/scan, NAT, router ACLs, smurf, NTP, AAA, SSH, login block, privilege, views, syslog, NetFlow.
+  - Checks: "The question asks for this, but it is not set yet: ..." (the question reader is run on a copy; anything it would still set is listed). Catches a defence pasted before its device was drawn (Set 3 Slowloris, 1 Dec).
+  - Checks: warning when a router reaches a PC VLAN through two L3 switches by equal static routes and one switch has a single cable into that VLAN (PY2 / Set 3 shape): pulling only that cable can drop replies; tick OSPF.
+  - Configs unchanged on every regression paper; the new warning appears on PY2 and Set 3 Q1 only.

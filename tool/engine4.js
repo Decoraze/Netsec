@@ -48,6 +48,125 @@ function addrTable(C){ var rows=[];
   return rows; }
 
 /* ================= DEMO CHECKLIST ================= */
+/* ===== "Explain to the examiner": plain sentences built from the lines that will be pasted ===== */
+function sayList(configs){ var out=[], seen={};
+  function add(t,d,s){ var k=t+'|'+s; if(seen[k]) return; seen[k]=1; out.push({t:t,d:d,s:s}); }
+  function sp(p){ return String(p||'').replace(/^range\s+/,'').replace(/GigabitEthernet/g,'G').replace(/TenGigabitEthernet/g,'Te').replace(/Ethernet/g,'E').replace(/Port-channel/g,'Po').replace(/\s+-\s+/g,'-').replace(/\s*,\s*/g,', '); }
+  function bits(m){ var p=String(m).split('.').map(Number); if(p.length!==4) return null; return p.reduce(function(a,x){ var b=0; while(x&128){ b++; x=(x<<1)&255; } return a+b; },0); }
+  function names(a){ return a.length<=1?a.join(''):a.slice(0,-1).join(', ')+' and '+a[a.length-1]; }
+  var D=configs.map(function(K){ var L=K.L.filter(function(l){return !l.pt;}).map(function(l){return l.s;}).concat(K.part2||[]), g=[], ifs={}, ord=[], cur=null;
+    L.forEach(function(s){ if(/^interface /.test(s)){ cur=s.slice(10).trim(); if(!ifs[cur]){ ifs[cur]=[]; ord.push(cur); } return; }
+      if(/^\s*exit\s*$/.test(s)){ if(/^ exit/.test(s)||/^exit/.test(s)) cur=null; return; }
+      if(/^\s/.test(s)&&cur){ ifs[cur].push(s.trim()); return; }
+      if(!/^\s/.test(s)) cur=null; g.push(s.trim()); });
+    return {n:K.name,type:K.type,g:g,ifs:ifs,ord:ord,all:L.map(function(s){return s.trim();})}; });
+  function gl(d,re){ for(var i=0;i<d.g.length;i++){ var m=d.g[i].match(re); if(m) return m; } return null; }
+  function glAll(d,re){ var r=[]; d.g.forEach(function(s){ var m=s.match(re); if(m) r.push(m); }); return r; }
+  function ifWith(d,re){ return d.ord.filter(function(p){ return d.ifs[p].some(function(s){return re.test(s);}); }); }
+  function ifm(d,p,re){ for(var i=0;i<d.ifs[p].length;i++){ var m=d.ifs[p][i].match(re); if(m) return m; } return null; }
+
+  /* ---- redundancy ---- */
+  var hs={}; D.forEach(function(d){ d.ord.forEach(function(p){ var m=ifm(d,p,/^standby (\d+) ip (\S+)/); if(!m) return; var k=m[2]; hs[k]=hs[k]||{v:k,grp:m[1],port:p,devs:[]}; var pr=ifm(d,p,new RegExp('^standby '+m[1]+' priority (\\d+)')); var tr=ifm(d,p,new RegExp('^standby '+m[1]+' track (\\d+) decrement (\\d+)')); hs[k].devs.push({n:d.n,pri:pr?+pr[1]:100,tr:tr,d:d}); }); });
+  var hm={}; Object.keys(hs).forEach(function(k){ var h=hs[k]; if(h.devs.length<2) return; var vm0=/^Vlan(\d+)$/.exec(h.port); if(!vm0) return; var act0=h.devs.slice().sort(function(a,b){return b.pri-a.pri;})[0], key=h.devs.map(function(x){return x.n;}).join(',')+'|'+act0.n; hm[key]=hm[key]||[]; hm[key].push(h); });
+  Object.keys(hm).forEach(function(key){ var L=hm[key]; if(L.length<2) return; var h=L[0], act=h.devs.slice().sort(function(a,b){return b.pri-a.pri;})[0], all=h.devs.map(function(x){return x.n;}), oth=all.filter(function(x){return x!==act.n;}); L.forEach(function(x){ x.merged=1; });
+    add('HSRP (gateway redundancy)',names(all),'The PC gateways '+L.map(function(x){ return x.v+' (VLAN '+/^Vlan(\d+)$/.exec(x.port)[1]+', group '+x.grp+')'; }).join(', ')+' are shared by '+names(all)+' with HSRP version 2. '+act.n+' is active (priority '+act.pri+', preempt) and '+names(oth)+' is standby. If '+act.n+' or its cable fails, '+names(oth)+' takes over the same gateway addresses within about 10 seconds, so the PCs need no change. Show it: show standby brief on both.'); });
+  Object.keys(hs).forEach(function(k){ var h=hs[k]; if(h.devs.length<2) return; var act=h.devs.slice().sort(function(a,b){return b.pri-a.pri;})[0], oth=h.devs.filter(function(x){return x!==act;}).map(function(x){return x.n;}), all=h.devs.map(function(x){return x.n;});
+    var vm=/^Vlan(\d+)$/.exec(h.port);
+    if(vm&&!h.merged) add('HSRP (gateway redundancy)',names(all),'VLAN '+vm[1]+' gateway '+h.v+' is shared by '+names(all)+' (HSRP group '+h.grp+', version 2). '+act.n+' is active (priority '+act.pri+', preempt) and '+names(oth)+' is standby. If '+act.n+' or its cable fails, '+names(oth)+' takes over the same gateway address within about 10 seconds, so the PCs need no change. Show it: show standby brief on both.');
+    else if(!vm) add('HSRP on the uplink',names(all),'The router or firewall on that link sends traffic for the PC VLANs to one shared address '+h.v+' (HSRP group '+h.grp+'). Whichever L3 switch is alive answers it, so traffic still flows with '+act.n+' or '+names(oth)+' down.');
+    h.devs.forEach(function(x){ if(!x.tr) return; var tm=gl(x.d,new RegExp('^track '+x.tr[1]+' interface (\\S+) line-protocol')); add('HSRP tracking (cable pull)',x.n,'If '+x.n+' '+(tm?sp(tm[1]):'its tracked port')+' goes down, its HSRP priority drops by '+x.tr[2]+' (to '+(x.pri-(+x.tr[2]))+'), below the other switch, so the other switch becomes active. This covers a pulled cable, not only a switch that is off.'); }); });
+  var ec={}; D.forEach(function(d){ d.ord.forEach(function(p){ var m=ifm(d,p,/^channel-group (\d+) mode (\S+)/); if(m){ ec[m[1]]=ec[m[1]]||[]; if(ec[m[1]].indexOf(d.n)<0) ec[m[1]].push(d.n); } }); });
+  Object.keys(ec).forEach(function(n){ add('EtherChannel',names(ec[n]),names(ec[n])+' bundle their parallel cables into Port-channel '+n+' with LACP. Both cables carry traffic; if one is pulled, traffic stays on the other. Show it: show etherchannel summary (SU, ports P).'); });
+
+  /* ---- DHCP ---- */
+  D.forEach(function(d){ var pools=[], curP=null; d.all.forEach(function(s){ var m; if((m=s.match(/^ip dhcp pool (\S+)/))){ curP={n:m[1]}; pools.push(curP); return; } if(curP&&(m=s.match(/^network (\S+) (\S+)/))){ curP.net=m[1]+'/'+bits(m[2]); return; } if(curP&&(m=s.match(/^default-router (\S+)/))){ curP.gw=m[1]; return; } if(curP&&(m=s.match(/^dns-server (\S+)/))){ curP.dns=m[1]; return; } if(!/^(network|default-router|dns-server|domain-name|lease)/.test(s)) curP=null; });
+    if(!pools.length) return; var ex=glAll(d,/^ip dhcp excluded-address (\S+)(?: (\S+))?/).map(function(m){return m[2]?m[1]+' to '+m[2]:m[1];});
+    add('DHCP server',d.n,d.n+' is the DHCP server: '+pools.map(function(p){return 'pool '+p.n+' gives out '+(p.net||'?')+(p.gw?' with gateway '+p.gw:'')+(p.dns?' and DNS '+p.dns:'');}).join('; ')+'.'+(ex.length?' ip dhcp excluded-address keeps '+ex.join(', ')+' (gateways and switch addresses) out of the pool.':'')+' Show it: show ip dhcp binding.'); });
+  var rel={}; D.forEach(function(d){ d.ord.forEach(function(p){ var m=ifm(d,p,/^ip helper-address (\S+)/); if(!m) return; var vm=/^Vlan(\d+)$/.exec(p), key=vm?'VLAN '+vm[1]:sp(p); rel[key]=rel[key]||[]; rel[key].push({n:d.n,p:sp(p),to:m[1]}); }); });
+  var rg2={}; Object.keys(rel).forEach(function(k){ var r=rel[k], key=r.map(function(x){return x.n+'>'+x.to;}).join(','); rg2[key]=rg2[key]||{r:r,v:[]}; rg2[key].v.push(k); });
+  Object.keys(rg2).forEach(function(kk){ var r=rg2[kk].r, devs=r.map(function(x){return x.n;}), vl=rg2[kk].v; add('DHCP relay',names(devs),'A PC asks for an address by broadcast, and a broadcast stops at its gateway. ip helper-address on '+names(devs)+' ('+vl.join(', ')+') sends the request on to the DHCP server ('+r.map(function(x){return x.to;}).filter(function(v,i,a){return a.indexOf(v)===i;}).join(' / ')+') as a normal unicast packet.'+(r.length>1?' Both relay, so DHCP still works with either one down.':'')); });
+
+  /* ---- routing ---- */
+  var osp=D.filter(function(d){ return gl(d,/^router ospf/); }).map(function(d){return d.n;});
+  if(osp.length) add('OSPF',names(osp),names(osp)+' run OSPF area 0 and learn each other\'s networks by themselves. If a link or switch fails, the routes move to the other path without anyone typing a route. Show it: show ip ospf neighbor (FULL) and show ip route (O routes).');
+  D.forEach(function(d){ var subs=d.ord.filter(function(p){ return ifm(d,p,/^encapsulation dot1Q \d+/); }); if(!subs.length) return; add('Router-on-a-stick',d.n,d.n+' routes between the VLANs over one trunk cable: '+subs.map(function(p){ return sp(p)+' for VLAN '+ifm(d,p,/^encapsulation dot1Q (\d+)/)[1]; }).join(', ')+'. Each subinterface is the gateway of its VLAN.'); });
+
+  D.forEach(function(d){ var rs=glAll(d,/^ip route (\S+) (\S+) (\S+)/), fr=glAll(d,/^route (\S+) (\S+) (\S+) (\S+)/); if(!rs.length&&!fr.length) return; var by={};
+    rs.forEach(function(m){ var k=m[1]==='0.0.0.0'?'the Internet (default route)':m[1]+'/'+bits(m[2]); (by[k]=by[k]||[]).push(m[3]); });
+    fr.forEach(function(m){ var k=m[2]==='0.0.0.0'?'the Internet (default route)':m[2]+'/'+bits(m[3]); (by[k]=by[k]||[]).push(m[4]+' ('+m[1]+')'); });
+    add('Routes',d.n,'Static routes on '+d.n+': '+Object.keys(by).map(function(k){ return k+' via '+by[k].join(' or '); }).join('; ')+'.'+(Object.keys(by).some(function(k){return by[k].length>1;})?' Two next hops for one network share the traffic, and one is dropped if its link goes down.':'')); });
+  /* ---- switch defences ---- */
+  D.forEach(function(d){ if(d.type!=='l2sw'&&d.type!=='l3sw') return; var n=d.n;
+    var sv=gl(d,/^ip dhcp snooping vlan (\S+)/), trust=ifWith(d,/^ip dhcp snooping trust$/).map(sp), lim=ifWith(d,/^ip dhcp snooping limit rate \d+/);
+    if(sv){ add('DHCP snooping',n,'DHCP snooping on '+n+' VLAN '+sv[1]+': only '+(trust.length?names(trust):'the trusted uplinks')+' may carry DHCP server replies, so a fake DHCP server on a PC port is ignored. The switch also keeps a table of which IP DHCP gave to which MAC on which port. Show it: show ip dhcp snooping binding.');
+      if(gl(d,/^no ip dhcp snooping information option/)) add('DHCP snooping',n,'no ip dhcp snooping information option: '+n+' does not add option 82 to the requests. Without it, the relay drops every request and no PC gets an address.'); }
+    lim.forEach(function(p){ var r=ifm(d,p,/^ip dhcp snooping limit rate (\d+)/)[1]; add('DHCP starvation',n,'Each PC port ('+sp(p)+') may send at most '+r+' DHCP packets per second. A starvation tool (yersinia) sends hundreds with fake MACs, so the port is shut down (err-disabled, dhcp-rate-limit) before the pool runs out. Show it: show interfaces status err-disabled.'); });
+    var rc=glAll(d,/^errdisable recovery cause (\S+)/).map(function(m){return m[1];}), ri=gl(d,/^errdisable recovery interval (\d+)/); if(rc.length) add('Auto recovery',n,'A port shut by '+rc.join(' or ')+' comes back by itself after '+(ri?ri[1]:'300')+' seconds (errdisable recovery). Show it: show errdisable recovery.');
+    var dai=gl(d,/^ip arp inspection vlan (\S+)/); if(dai){ var dt=ifWith(d,/^ip arp inspection trust$/).map(sp), fl=gl(d,/^ip arp inspection filter (\S+) vlan/); add('ARP poisoning (DAI)',n,'Dynamic ARP Inspection on '+n+' VLAN '+dai[1]+': every ARP from a PC port is checked against the DHCP snooping table. A forged ARP reply (the attacker claiming the gateway\'s IP with its own MAC) is dropped and logged, so no one can sit in the middle.'+(dt.length?' '+names(dt)+' are trusted (uplinks).':'')+(fl?' The PC with a fixed IP is allowed by the ARP ACL '+fl[1]+' (its own IP and MAC).':'')+' Show it: show ip arp inspection statistics.'); }
+    var al=ifWith(d,/^ip arp inspection limit rate \d+/); al.forEach(function(p){ add('ARP rate limit',n,sp(p)+': at most '+ifm(d,p,/^ip arp inspection limit rate (\d+)/)[1]+' ARP packets per second; an ARP flood shuts the port.'); });
+    ifWith(d,/^ip verify source/).forEach(function(p){ var mc=ifm(d,p,/^ip verify source mac-check/); add(mc?'IP and MAC spoofing (IP Source Guard)':'IP spoofing (IP Source Guard)',n,sp(p)+': IP Source Guard lets each PC send only from the IP'+(mc?' and MAC':'')+' that DHCP gave it (the snooping table). A packet with a spoofed source is dropped.'+(mc?' Port security is on there because the MAC check needs it.':'')+' Show it: show ip verify source.'); });
+    ifWith(d,/^switchport port-security maximum \d+/).forEach(function(p){ var mx=ifm(d,p,/^switchport port-security maximum (\d+)/)[1], vi=ifm(d,p,/^switchport port-security violation (\S+)/), v=vi?vi[1]:'shutdown', st=ifm(d,p,/^switchport port-security mac-address sticky/);
+      add('MAC flooding (port security)',n,sp(p)+': at most '+mx+' MAC address'+(mx==='1'?'':'es')+' per port'+(st?', learnt and kept (sticky)':'')+'. A MAC flooding tool (macof) sends thousands of fake MACs to fill the MAC table; here the first extra MAC '+(v==='shutdown'?'shuts the port down (err-disabled)':v==='restrict'?'is dropped and logged and the port stays up (restrict)':'is dropped silently and the port stays up (protect)')+'. Show it: show port-security interface '+sp(p).split(/[-,]/)[0]+'.'); });
+    var bg=ifWith(d,/^spanning-tree bpduguard enable/).map(sp); if(bg.length) add('STP attack (BPDU guard)',n,names(bg)+' are PC ports with PortFast and BPDU guard. A device there that sends BPDUs (an attacker pretending to be a switch so it becomes the root bridge) gets its port shut down at once. Show it: show spanning-tree summary (BPDU Guard enabled on the ports).');
+    var rp=gl(d,/^spanning-tree vlan (\S+) root (primary|secondary)/); if(rp) add('Root bridge',n,rp[2]==='primary'?n+' is the root bridge for VLAN '+rp[1]+' (root primary), so the spanning-tree root stays at the distribution layer and an access port cannot take it over. Show it: show spanning-tree vlan '+String(rp[1]).split(/[,-]/)[0]+' (This bridge is the root).':n+' is root secondary for VLAN '+rp[1]+': it becomes the root only if the primary one fails.');
+    var pr=gl(d,/^spanning-tree vlan (\S+) priority (\d+)/); if(pr) add('Root bridge',n,n+' has bridge priority '+pr[2]+' for VLAN '+pr[1]+' (lower wins), so it stays the root bridge.');
+    var rg=ifWith(d,/^spanning-tree guard root/).map(sp); if(rg.length) add('Root guard',n,'Root guard on '+n+' '+names(rg)+': if a better BPDU arrives from below, the port is blocked (root-inconsistent) instead of the root moving.');
+    var ng=ifWith(d,/^switchport nonegotiate/).map(sp); if(ng.length) add('Switch spoofing (DTP off)',n,n+' '+names(ng)+': each port is fixed as access or trunk and DTP is off (nonegotiate), so an attacker cannot negotiate a trunk and reach every VLAN.');
+    var nv=null; d.ord.forEach(function(p){ var m=ifm(d,p,/^switchport trunk native vlan (\d+)/); if(m) nv=m[1]; }); if(nv) add('Double tagging',n,'Trunks on '+n+' use native VLAN '+nv+', which no PC port uses. A double-tagged frame needs the attacker\'s VLAN to be the native VLAN, so it goes nowhere.'+(gl(d,/^vlan dot1q tag native/)?' vlan dot1q tag native also tags the native VLAN.':''));
+    else if(gl(d,/^vlan dot1q tag native/)) add('Double tagging',n,'vlan dot1q tag native: '+n+' tags the native VLAN too, so the outer tag of a double-tagged frame is never stripped.');
+    var un=d.ord.filter(function(p){ return d.ifs[p].indexOf('shutdown')>=0&&ifm(d,p,/^switchport access vlan \d+/); }); if(un.length) add('Unused ports',n,n+' '+names(un.map(sp))+' are shut down and parked in VLAN '+ifm(d,un[0],/^switchport access vlan (\d+)/)[1]+', which nothing else uses.');
+    if(ifWith(d,/^storm-control/).length) add('Storm control',n,n+': storm control caps broadcast traffic per port; past the limit the extra traffic is dropped.');
+    var ms=gl(d,/^monitor session (\d+) source interface (.+)/), md=gl(d,/^monitor session \d+ destination interface (.+)/); if(ms&&md) add('SPAN',n,n+' copies the traffic of '+sp(ms[2])+' to '+sp(md[1])+', where Wireshark runs. Show it: show monitor session '+ms[1]+'.');
+  });
+
+  /* ---- firewall ---- */
+  var natRouter=D.some(function(d){ return d.type!=='fw'&&gl(d,/^ip nat inside source/); });
+  D.forEach(function(d){ if(d.type!=='fw') return; var n=d.n, z=[];
+    d.ord.forEach(function(p){ var nm=ifm(d,p,/^nameif (\S+)/), lv=ifm(d,p,/^security-level (\d+)/); if(nm&&lv) z.push(nm[1]+' ('+lv[1]+') on '+sp(p)); });
+    if(z.length) add('Firewall zones',n,n+' zones: '+z.join(', ')+'. Traffic from a higher level to a lower one is allowed by itself; traffic from outside comes in only if an access list permits it.');
+    if(gl(d,/^clear configure nat/)) add('Firewall zones',n,'clear configure nat removes the lab\'s default NAT on '+n+'.'+(natRouter?' The edge router does the address translation, so '+n+' sees the real inside addresses.':''));
+    var acc={}; glAll(d,/^access-group (\S+) in interface (\S+)/).forEach(function(m){ acc[m[1]]=m[2]; });
+    Object.keys(acc).forEach(function(a){ var pm=glAll(d,new RegExp('^access-list '+a.replace(/[-]/g,'\\-')+' extended permit (\\S+) (\\S+(?: \\S+)?) host (\\S+)(?: eq (\\S+))?')); if(!pm.length) return; add('Firewall access list',n,'From '+acc[a]+', '+n+' lets in only: '+pm.map(function(m){ return (m[4]?m[4]+' ('+m[1]+')':m[1])+' to '+m[3]; }).join(', ')+' ('+a+'). Everything else from '+acc[a]+' is dropped.'); });
+    if(d.all.indexOf('inspect icmp')>=0) add('Firewall access list',n,'inspect icmp lets ping replies come back in through '+n+', so the PCs can ping the Internet.');
+    var cm=gl(d,/^set connection\b.*?\sconn-max (\d+)/), pc=gl(d,/^set connection\b.*?\sper-client-max (\d+)/), em=gl(d,/^set connection .*embryonic-conn-max (\d+)/), pe=gl(d,/^set connection .*per-client-embryonic-max (\d+)/), spn=gl(d,/^service-policy (\S+) interface (\S+)/);
+    if(cm||pc) add('Slowloris',n,'Slowloris opens many connections to the web server and keeps each one open by sending the request very slowly, until the server has none left. '+n+' caps them: at most '+(cm?cm[1]:'-')+' connections to the server and '+(pc?pc[1]:'-')+' per client'+(spn?' ('+spn[1]+' on '+spn[2]+')':'')+', so one attacker cannot take them all and the page still opens. Show it: show service-policy interface '+(spn?spn[2]:'outside')+'.');
+    if(em||pe) add('SYN flood',n,'A SYN flood sends masses of TCP SYNs and never finishes the handshake. '+n+' allows at most '+(em?em[1]:'-')+' half-open (embryonic) connections to the web server and '+(pe?pe[1]:'-')+' per client; past that it answers the SYNs itself (TCP intercept), so the server is not filled up.');
+    if(gl(d,/^icmp deny any (\S+)/)) add('Ping sweep / port scan',n,n+' does not answer pings on '+gl(d,/^icmp deny any (\S+)/)[1]+' (icmp deny any), so a ping sweep finds nothing. Only the permitted web port is open from outside, so a port scan shows only that port (80) open.');
+    if(gl(d,/^threat-detection scanning-threat shun/)) add('Ping sweep / port scan',n,'threat-detection scanning-threat shun: a host that scans '+n+' is blocked (shunned) automatically for a while.');
+  });
+
+  /* ---- edge router ---- */
+  D.forEach(function(d){ if(d.type==='fw') return; var n=d.n;
+    var pool=gl(d,/^ip nat pool (\S+) (\S+) (\S+)/), src=gl(d,/^ip nat inside source list (\S+) (pool \S+|interface \S+)( overload)?/), stt=glAll(d,/^ip nat inside source static (\S+) (\S+)/);
+    if(src){ var how=/^interface/.test(src[2])?'share '+n+'\'s own ISP-link address (PAT)':pool?'leave the site as '+pool[2]+' to '+pool[3]+(src[3]?' (overload: many PCs share these addresses, told apart by port)':' (no overload: one public address per inside host)'):'are translated';
+      add('NAT',n,'NAT on '+n+': inside addresses '+how+'.'+(stt.length?' '+stt.map(function(m){return 'The web server '+m[1]+' is always '+m[2];}).join('; ')+' (static NAT), so the Internet reaches it at that address.':'')+' Show it: show ip nat translations.'); }
+    else if(stt.length) add('NAT',n,stt.map(function(m){return m[1]+' is always '+m[2];}).join('; ')+' (static NAT on '+n+').');
+    d.ord.forEach(function(p){ var ag=ifm(d,p,/^ip access-group (\S+) (in|out)/); if(!ag) return; var a=ag[1];
+      if(/^ANTI-SPOOF$/i.test(a)) add('IP spoofing out to the Internet',n,'ANTI-SPOOF on '+n+' '+sp(p)+' ('+ag[2]+'): only packets whose source is one of our inside networks may go out. A packet with a forged source address is dropped, so our users cannot attack others with a fake address. Show it: show access-lists ANTI-SPOOF.');
+      else if(/^EDGE-IN$/i.test(a)) add('Ping sweep / port scan',n,'EDGE-IN on '+n+' '+sp(p)+' ('+ag[2]+'): from the Internet only web traffic to the server and replies to our own traffic get in; pings and scans are dropped.');
+      else if(/^EDGE-ANTISPOOF$/i.test(a)) add('Spoofed sources from the Internet',n,'EDGE-ANTISPOOF on '+n+' '+sp(p)+' ('+ag[2]+'): packets from the Internet that claim a private or reserved source (10/8, 172.16/12, 192.168/16, 127/8 and so on) are dropped. The ISP\'s own address is permitted first so the link still works.');
+      else add('Access list',n,'Access list '+a+' on '+n+' '+sp(p)+' ('+ag[2]+'), written from the paper\'s rules.'); });
+    var db=ifWith(d,/^no ip directed-broadcast/).map(sp); if(db.length) add('Smurf',n,n+' '+names(db)+': no ip directed-broadcast, so a ping sent to a subnet\'s broadcast address is not turned into a broadcast (no smurf amplification).');
+  });
+
+  /* ---- management (Topic 3) ---- */
+  D.forEach(function(d){ var n=d.n;
+    var ma=gl(d,/^ntp master (\d+)/); if(ma) add('NTP',n,n+' is the NTP master (stratum '+ma[1]+') and gives time to the other devices'+(gl(d,/^ntp authentication-key (\d+)/)?', signed with key '+gl(d,/^ntp authentication-key (\d+)/)[1]:'')+'.');
+    var sv=gl(d,/^ntp server (\S+)(?: key (\d+))?/); if(sv){ var au=gl(d,/^ntp authenticate/), tk=gl(d,/^ntp trusted-key (\d+)/);
+      if(sv[2]&&au) add('NTP',n,n+' gets its time from '+sv[1]+' and accepts it only when it is signed with key '+sv[2]+' (ntp authenticate). Show it: show ntp status (Clock is synchronized).');
+      else if(tk&&!au) add('NTP',n,n+' gets its time from '+sv[1]+' without the key: an Internet time server does not have our key, so with ntp authenticate '+n+' would refuse it and nothing behind it would sync. '+n+' still holds key '+tk[1]+' and signs the time it gives to the devices behind it, which check the key.'+(gl(d,/^ntp source (\S+)/)?' ntp source '+sp(gl(d,/^ntp source (\S+)/)[1])+' sends the requests from the inside port so NAT translates them.':'')+' Show it: show ntp associations (* = synced).');
+      else add('NTP',n,n+' gets its time from '+sv[1]+'. Show it: show ntp status.'); }
+    var aa=gl(d,/^aaa authentication login (\S+) (group \S+)?(?: ?(local))?/)||gl(d,/^aaa authentication (ssh|serial) console (\S+)(?: (LOCAL))?/);
+    if(aa){ var ip=(gl(d,/^address ipv4 (\S+)/)||gl(d,/^aaa-server \S+ \(\S+\) host (\S+)/)||gl(d,/^(?:tacacs|radius)-server host (\S+)/)||[])[1], rad=/radius/i.test(d.all.join('\n'))&&!/tacacs/i.test(d.all.join('\n'));
+      add('AAA',n,'Logins on '+n+' are checked by the '+(rad?'RADIUS':'TACACS+')+' server'+(ip?' '+ip:'')+(aa[3]||/local/i.test(aa[0])?'; if it cannot be reached, the local user still works (local fallback)':'')+'.'+(gl(d,/^aaa authorization (exec|commands)/)?' The server also decides what the user may run (authorization)':'')+(gl(d,/^aaa accounting/)?' and records what they do (accounting)':'')+(gl(d,/^aaa authorization (exec|commands)/)||gl(d,/^aaa accounting/)?'.':'')); }
+    if(d.all.indexOf('transport input ssh')>=0) add('SSH',n,n+': remote login by SSH only (encrypted); Telnet is refused.');
+    var lb=gl(d,/^login block-for (\d+) attempts (\d+) within (\d+)/); if(lb) add('Login protection',n,n+': after '+lb[2]+' failed logins within '+lb[3]+' seconds, all logins are blocked for '+lb[1]+' seconds (stops password guessing).');
+    var pu=gl(d,/^username (\S+) privilege (\d+)/), pe=gl(d,/^privilege exec level (\d+) (.+)/); if(pu&&pe&&pu[2]!=='15') add('Privilege level',n,'User '+pu[1]+' logs in at privilege level '+pu[2]+' and can run only the commands moved to that level ('+pe[2]+').');
+    var pv=gl(d,/^parser view (\S+)/); if(pv&&!/superview/.test(pv[0])) add('Role-based CLI (view)',n,'Parser view '+pv[1]+' on '+n+': its user can run only the commands listed in the view.'+(gl(d,/^parser view \S+ superview/)?' The superview groups several views.':''));
+    var lh=gl(d,/^logging host (\S+)/), lt=gl(d,/^logging trap (\S+)/); if(lh) add('Syslog',n,n+' sends its log messages'+(lt?' (level '+lt[1]+' and more severe)':'')+' to the syslog server '+lh[1]+', with timestamps.');
+    var fx=gl(d,/^flow exporter (\S+)/); if(fx){ var fd=gl(d,/^destination (\S+)/), fi=d.ord.filter(function(p){return ifm(d,p,/^ip flow monitor \S+ (input|output)/);}).map(sp); add('NetFlow',n,n+' records the traffic flows'+(fi.length?' on '+names(fi):'')+' and exports them to the NetFlow collector'+(fd?' '+fd[1]:'')+'.'); }
+  });
+  return out; }
 function demo(C,configs){ var st=C.st, s1=[], s2=[], proofs=[], hints=[];
   var vsegs=C.segs.filter(function(s){return s.kind==='vlan'&&s.net&&s.ranges.length;});
   vsegs.forEach(function(s){ var r=s.ranges[0], sw=C.D[r.dev].name, port=shortPort(r.x.pr.ports[0]); s1.push('Plug a PC into '+sw+' '+port+' (VLAN '+s.vlan+'). Run ipconfig /renew. Expect an address in '+s.net.key+' with gateway '+s.gw+'. Then ping '+s.gw+'.'); });
@@ -168,7 +287,8 @@ function demo(C,configs){ var st=C.st, s1=[], s2=[], proofs=[], hints=[];
     hints.push('Static host lines for DAI / IP Source Guard: type the PC\'s own IP and MAC (ipconfig /all), not its gateway.');
     hints.push('SSNL rack: the devices reload the lab\'s basic config about 60 seconds after every boot. After a reboot wait for "Config Replace is Done" before pasting, and never power a device off to test (your config is not saved).');
     st.devices.forEach(function(d){ if(d.type==='router'&&(ports[d.id]||[]).indexOf('GigabitEthernet0/1/1')>=0) hints.push(d.name+' G0/1/1: on the SSNL lab routers this port carries the lab\'s own management link (seen on rack 1D, 29 Nov). If the paper names it, ask before unplugging the lab\'s cable; otherwise use G0/0/1.'); }); }
-  return {s1:s1,s2:s2,proofs:proofs,hints:hints,hosts:hosts,tests:tests}; }
+  var say=[]; try{ say=sayList(configs); }catch(e){ say=[]; }
+  return {s1:s1,s2:s2,proofs:proofs,hints:hints,hosts:hosts,tests:tests,say:say}; }
 
 /* ================= BASELINE DIFF (new lines for the next question) ================= */
 var STRUCT={'enable':1,'configure terminal':1,'end':1,'copy running-config startup-config':1,'write memory':1};
@@ -203,7 +323,26 @@ function markNew(base,K){ // returns per-line booleans for the full config
   return flags; }
 
 /* ================= RUN ================= */
+/* Question vs ticks: run the question reader on a copy and list what it would still set */
+function qCheck(C,st){ var q=String(st.question||'').trim(); if(!q) return; var cl=JSON.parse(JSON.stringify(st)), r=detect(cl,q);
+  r.acts.filter(function(a){ return !/\(already set\)\s*$/.test(a.label)&&!/^Rack |^Appendix A/.test(a.label); }).forEach(function(a){ C.warn('The question asks for this, but it is not set yet: '+a.label+'. Press Detect again or set it by hand. If you left it out on purpose, ignore this.'); });
+  r.hints.filter(function(h){ return /add a |by hand|tick it on/i.test(h); }).forEach(function(h){ C.warn('From the question, still to do: '+h); }); }
+/* Two equal static routes through two L3 switches, where one switch has a single cable into the PC VLAN: pulling that cable can black-hole replies */
+function pullCheck(C,configs,st){ if(st.opts.ospf) return; var ipDev={}; Object.keys(C.ip||{}).forEach(function(k){ var x=C.ip[k]; if(x&&x.ip&&C.D[k.split('|')[0]]) ipDev[x.ip]=C.D[k.split('|')[0]]; });
+  var byName={}; configs.forEach(function(K){ byName[K.name]=K; });
+  function n2(s){ return ip2n(s)>>>0; }
+  function blocks(K){ var b={}, cur=null; K.L.forEach(function(l){ var s=l.s; if(/^interface /.test(s)){ cur=s.slice(10).trim(); b[cur]=b[cur]||[]; return; } if(/^\s/.test(s)&&cur){ if(!/^\s*exit\s*$/.test(s)) b[cur].push(s.trim()); return; } cur=null; }); return b; }
+  function inList(v,list){ return String(list).split(',').some(function(p){ var m=p.trim().match(/^(\d+)(?:-(\d+))?$/); return m&&+v>=+m[1]&&+v<=+(m[2]||m[1]); }); }
+  configs.forEach(function(K){ var by={}; K.L.forEach(function(l){ var m=l.s.match(/^ip route (\S+) (\S+) (\S+)$/); if(m&&m[1]!=='0.0.0.0'){ var k=m[1]+' '+m[2]; (by[k]=by[k]||[]).push(m[3]); } });
+    Object.keys(by).forEach(function(k){ var nh=by[k], ds=[]; nh.forEach(function(h){ var dv=ipDev[h]; if(dv&&dv.type==='l3sw'&&ds.indexOf(dv)<0) ds.push(dv); }); if(ds.length<2) return;
+      var net=k.split(' '), nn=n2(net[0]), mm=n2(net[1]);
+      ds.forEach(function(dv){ var DK=byName[dv.name]; if(!DK) return; var B=blocks(DK), vlan=null;
+        Object.keys(B).forEach(function(p){ var vm=/^Vlan(\d+)$/.exec(p); if(!vm) return; B[p].forEach(function(s){ var a=s.match(/^ip address (\S+) (\S+)/); if(a&&((n2(a[1])&mm)>>>0)===nn) vlan=vm[1]; }); }); if(!vlan) return;
+        var ports=[]; Object.keys(B).forEach(function(p){ var L=B[p], tr=L.indexOf('switchport mode trunk')>=0, al=null, ac=null; L.forEach(function(s){ var m; if((m=s.match(/^switchport trunk allowed vlan (\S+)/))) al=m[1]; if((m=s.match(/^switchport access vlan (\d+)/))) ac=m[1]; }); if(L.indexOf('shutdown')>=0) return;
+          if((tr&&(al===null||inList(vlan,al)))||ac===vlan) ports.push(/^range /.test(p)?p+' (2+)':p); });
+        if(ports.length===1&&!/\(2\+\)$/.test(ports[0])) C.warn(K.name+' reaches '+net[0]+'/'+(function(m){ var b=0; while(m&0x80000000){ b++; m=(m<<1)>>>0; } return b; })(mm)+' (VLAN '+vlan+') through '+ds.map(function(x){return x.name;}).join(' and ')+' with equal static routes. If only '+dv.name+' '+ports[0].replace(/GigabitEthernet/g,'G')+' (its one cable into VLAN '+vlan+') is pulled, '+dv.name+' loses VLAN '+vlan+' but '+K.name+' still sends about half of the replies to it, and they are dropped: DHCP and pings can fail. A switch that is off or a pulled '+K.name+' cable is fine. To survive any single cable pull, tick "Routing by OSPF area 0" on an L3 switch (proven on rack 1D).',dv.name); }); }); }); }
 function run(st){ var C=analyse(st), G=generate(C), paths=checks(C), base=st.baseline;
+  try{ qCheck(C,st); }catch(e){} try{ pullCheck(C,G.configs,st); }catch(e){}
   var configs=G.configs.map(function(K){ var lines=K.L.map(function(l){return l.s;}), o={name:K.name,type:K.type,role:K.role,L:K.L,lines:lines,ver:K.ver,part2:K.part2};
     if(base){ var b=base[K.name]; o.hasBase=!!b; var d=diffCfg(b||[],lines); o.inc=d.inc.length?['enable','configure terminal'].concat(d.inc,['end'],st.opts.save?[K.type==='fw'?'write memory':'copy running-config startup-config']:[]):[]; o.gone=d.gone; var f=markNew(b||[],lines); K.L.forEach(function(l,i){ l.isNew=f[i]; }); }
     return o; });

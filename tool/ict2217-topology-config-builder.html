@@ -1637,9 +1637,19 @@ function suggestions(C,configs,st){ var out=[], dis=st.dismissed||{}, idx={}, QT
     if(q&&((r.d.starv&&asks(/DHCP starvation/,r.vlan))||(r.d.rogue&&asks(/Rogue DHCP/,r.vlan)))&&qLines().some(function(L){ return new RegExp(' VLAN '+r.vlan+'\\b').test(L); })) return;
     add('nodhcp:'+d.id+':'+j,'Untick the DHCP defences on '+d.name+' '+r.ports+'?','VLAN '+r.vlan+' has no DHCP (its PCs use fixed addresses), so DHCP starvation / rogue DHCP there protect nothing and look like dumping.',[].concat(r.d.starv?[['devices.'+idx[d.id]+'.cfg.ranges.'+j+'.d.starv',false]]:[],r.d.rogue?[['devices.'+idx[d.id]+'.cfg.ranges.'+j+'.d.rogue',false]]:[])); }); });
   return out; }
+/* one ACL per interface per direction: a second access-group silently replaces the first */
+function aclClash(C,configs){ configs.forEach(function(K){ var cur=null, seen={};
+  K.L.forEach(function(l){ var s=l.s, m;
+    if(/^interface /.test(s)){ cur=s.slice(10).trim(); return; } if(/^line /.test(s)){ cur=s; return; } if(!/^\s/.test(s)) cur=null;
+    if(cur&&(m=s.match(/^\s+ip access-group (\S+) (in|out)\s*$/))){ var k=cur+'|'+m[2]; (seen[k]=seen[k]||[]); if(seen[k].indexOf(m[1])<0) seen[k].push(m[1]); }
+    else if(cur&&(m=s.match(/^\s+access-class (\S+) (in|out)/))){ var k3=cur+'|'+m[2]; (seen[k3]=seen[k3]||[]); if(seen[k3].indexOf(m[1])<0) seen[k3].push(m[1]); }
+    else if((m=s.match(/^access-group (\S+) (in|out) interface (\S+)/))){ var k2='zone '+m[3]+'|'+m[2]; (seen[k2]=seen[k2]||[]); if(seen[k2].indexOf(m[1])<0) seen[k2].push(m[1]); } });
+  Object.keys(seen).forEach(function(k){ var L=seen[k]; if(L.length<2) return; var p=k.split('|');
+    C.warn(p[0]+' '+p[1]+' gets two ACLs ('+L.join(' and ')+'). An interface takes only one ACL per direction, so '+L[L.length-1]+' replaces '+L.slice(0,-1).join(', ')+' and that defence stops working. Put your ACL on another interface (for example the PCs\' gateway: the VLAN interface or subinterface), or add its rules into the existing ACL with "Extra lines".',K.name); }); }); }
 function run(st){ var C=analyse(st), G=generate(C), paths=checks(C), base=st.baseline;
   try{ qCheck(C,st); }catch(e){} try{ pullCheck(C,G.configs,st); }catch(e){}
   var sug=[]; try{ sug=suggestions(C,G.configs,st); }catch(e){ sug=[]; }
+  try{ aclClash(C,G.configs); }catch(e){}
   var configs=G.configs.map(function(K){ var lines=K.L.map(function(l){return l.s;}), o={name:K.name,type:K.type,role:K.role,L:K.L,lines:lines,ver:K.ver,part2:K.part2};
     if(base){ var b=base[K.name]; o.hasBase=!!b; var d=diffCfg(b||[],lines); o.inc=d.inc.length?['enable','configure terminal'].concat(d.inc,['end'],st.opts.save?[K.type==='fw'?'write memory':'copy running-config startup-config']:[]):[]; o.gone=d.gone; var f=markNew(b||[],lines); K.L.forEach(function(l,i){ l.isNew=f[i]; }); }
     return o; });

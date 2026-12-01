@@ -130,3 +130,4 @@
   - C5: NTP key text read from "using authentication key NTPKEY1", "key number 7, key NTP-pa55w0rd", "authentication using key NETSEC2217" (Set 3 Q2 was missed before).
   - A5: with OSPF on, a router or L3 switch with no OSPF neighbour (the edge router behind the firewall) keeps static routes and gets no router ospf block. tool/ospf.js updated (it expected the neighbour-less block).
   - Regression: configs identical on all 1,637 states; reader output unchanged on S1–S5, Paper D, PY1–PY9 except the Set 3 NTP key now read; all page tests pass.
+- 16:55 (Aurelius presses Detect on single sentences, e.g. the NAT one): the pop-up's 'Untick X' suggestions now need detected text that is a security section (defend / attack / security / protect / prevent) and names that device (or 'switch' / 'firewall' / 'router'); 'Untick NTP Authenticated' needs NTP wording without a key. sugui.js 23 checks. Configs unchanged.

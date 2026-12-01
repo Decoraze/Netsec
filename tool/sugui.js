@@ -37,7 +37,9 @@ const S3=fs.readFileSync(path.join(__dirname,'sugfix-s3.json'),'utf8'), S5=fs.re
   ok((await cfgs())===clean,'Apply removes exactly the DTP lines');
   // NTP with a key the question does not give
   await p.evaluate(()=>{ const st=window.TOOL.state, r=st.devices.find(d=>d.name==='R1'); r.cfg.t3.ntp.mode='master'; r.cfg.t3.ntp.auth=true; window.TOOL.refresh(); }); await p.waitForTimeout(300);
-  ok(/Untick NTP "Authenticated"\?/.test(await p.locator('#sug').innerText()),'NTP key without a key in the question is caught');
+  ok(!/NTP/.test((await p.locator('#sug').isVisible())?await p.locator('#sug').innerText():''),'no NTP suggestion while the detected text says nothing about NTP');
+  await p.fill('#qText','Configure R1 as the NTP master so that DSW1 synchronises its clock with R1.'); await p.click('#bDetect'); await p.waitForTimeout(300);
+  ok(/Untick NTP "Authenticated"\?/.test(await p.locator('#sug').innerText()),'NTP sentence with no key: untick suggested');
   // Detect on a second question keeps the first one's defences (no false untick)
   await p.fill('#qText','Question 2. Configure NTP so that R1 is the NTP master using authentication key NTPKEY.'); await p.click('#bDetect'); await p.waitForTimeout(300);
   const t3=(await p.locator('#sug').isVisible())?await p.locator('#sug').innerText():''; ok(!/Untick DHCP starvation|Untick IP \+ MAC/.test(t3),'Q1 defences are not flagged after detecting Q2');
@@ -48,4 +50,9 @@ const S3=fs.readFileSync(path.join(__dirname,'sugfix-s3.json'),'utf8'), S5=fs.re
   await p.evaluate(()=>{ window.TOOL.state.qHist=[]; }); await p.fill('#qText','Question 2. Configure FW1 so the web server is reachable.'); await p.waitForTimeout(200);
   await p.evaluate(()=>window.TOOL.refresh()); await p.waitForTimeout(300);
   const t4=(await p.locator('#sug').isVisible())?await p.locator('#sug').innerText():''; ok(!/Untick/.test(t4),'paste-over without Detect: Q1 defences still count as asked');
+  // Detect pressed on the NAT sentence only, defences ticked by hand: nothing to untick
+  await p.evaluate(s=>{ const st=JSON.parse(s); st.question=''; st.qHist=[]; window.TOOL.set(st); },S5); await p.waitForTimeout(200);
+  await p.evaluate(()=>{ const st=window.TOOL.state, sw=st.devices.find(d=>d.name==='SW1'); sw.cfg.ranges[0].d.starv=true; sw.cfg.ranges[1].d.dai=true; window.TOOL.refresh(); }); await p.waitForTimeout(200);
+  await p.fill('#qText','Configure R2 to use NAT pool overload with the first four usable addresses of the public IP address block.'); await p.click('#bDetect'); await p.waitForTimeout(300);
+  const t5=(await p.locator('#sug').isVisible())?await p.locator('#sug').innerText():''; ok(!/Untick/.test(t5),'Detect on the NAT sentence only: hand-ticked defences are left alone');
   console.log('errors:',errs.length?errs:'none'); if(errs.length) bad++; console.log(bad?('sugui: '+bad+' FAILED'):'sugui: all ok'); await b.close(); })();

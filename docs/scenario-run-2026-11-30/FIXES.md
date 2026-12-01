@@ -81,3 +81,8 @@
 - DHCP server read when the name comes earlier in the sentence ("R1 is the edge router ... and functions as DHCP server", "DSW1 is the gateway ... and the DHCP server").
 - "spoofed source IP addresses out to the Internet" ticks ANTI-SPOOF.
 - Regression: older scripts, PY1-PY10, Paper D, Sets 1-5: configs unchanged except the added `standby version 2`.
+
+## Tue 1 Dec, 10:15 (approved by Aurelius)
+- Management VLAN of an access switch: `ip route 0.0.0.0 0.0.0.0 <gateway>` is written after `ip default-gateway <gateway>`. `ip default-gateway` is ignored when the switch has IP routing on; the route covers that case and is harmless otherwise.
+- Regression: older test scripts, PY1-PY10, Paper D, Sets 1-5, r-scenarios and yesterday's drills give the same output; the only change is the new line in r4 (the management VLAN scenario). UI tests: no page errors.
+- Notes PDF: HSRP block now tagged "Proven on rack 1D" and shows `standby version 2` (the PDF was built before that line was added). DTP, BPDU guard, root guard, Slowloris, SSH, login block, privilege, views, syslog and NetFlow tagged "Lines accepted on rack 1D, not demoed". The management VLAN by-hand block gains the same route line.

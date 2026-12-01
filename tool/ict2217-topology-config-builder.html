@@ -1072,7 +1072,7 @@ function generate(C){
       if(s.hsrp){ A(K,' standby version 2',+v>255?'HSRP version 1 only has groups 0 to 255':'As in ICT1013 Lab 6d: HSRP version 2 on every HSRP interface (same version on both L3 switches)'); A(K,' standby '+v+' ip '+s.virt); if(active(s)) A(K,' standby '+v+' priority 110'); A(K,' standby '+v+' preempt'); if(trackOn&&active(s)) A(K,' standby '+v+' track 1 decrement 20'); }
       A(K,' no shutdown'); A(K,' exit'); });
     // management SVI (L2 switch)
-    if(!isL3){ var mm=memOf(d,['mgmt'])[0]; if(mm){ var mx=ipS(mm.key); if(mx){ A(K,'interface '+mm.port); A(K,' ip address '+mx.ip+' '+mx.mask); A(K,' no shutdown'); A(K,' exit'); if(mm.seg.gw) A(K,'ip default-gateway '+mm.seg.gw); } else C.warn('Management VLAN '+d.cfg.mgmtVlan+': type the management IP as IP/prefix.',d.name); } }
+    if(!isL3){ var mm=memOf(d,['mgmt'])[0]; if(mm){ var mx=ipS(mm.key); if(mx){ A(K,'interface '+mm.port); A(K,' ip address '+mx.ip+' '+mx.mask); A(K,' no shutdown'); A(K,' exit'); if(mm.seg.gw){ A(K,'ip default-gateway '+mm.seg.gw); A(K,'ip route 0.0.0.0 0.0.0.0 '+mm.seg.gw,'ip default-gateway is ignored when the switch has IP routing on; this route covers that case and is harmless otherwise',true); } } else C.warn('Management VLAN '+d.cfg.mgmtVlan+': type the management IP as IP/prefix.',d.name); } }
     t3rest(K,t3);
     if(String(cfg.spanSrc||'').trim()&&String(cfg.spanDst||'').trim()){ A(K,'monitor session 1 source interface '+expandPort(cfg.spanSrc)); A(K,'monitor session 1 destination interface '+expandPort(cfg.spanDst)); K.ver.push('show monitor session 1'); }
     if(isL3){ dhcpPools(K,d); routes(K,d); }

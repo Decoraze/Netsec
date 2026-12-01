@@ -138,7 +138,8 @@ function t3ios(C,d){ var st=C.st, S=st.secrets, KID=(/^\d{1,10}$/.test(String(st
     o.ver.push('show aaa servers'); if(useT) o.ver.push('test aaa group tacacs+ <server user> <password> new-code'); if(useR) o.ver.push('test aaa group radius <server user> <password> new-code');
     o.ver.push(a.scope==='vty'?'log in over SSH with a server user':'exit the console, then log in again with a server user'); }
   if(t.login.failLog){ o.any=true; P.push('login on-failure log'); } if(t.login.okLog){ o.any=true; P.push('login on-success log'); }
-  if(t.login.block){ o.any=true; P.push('login block-for '+(t.login.blockFor||'120')+' attempts '+(t.login.attempts||'3')+' within '+(t.login.within||'60')); o.ver.push('show login'); }
+  if(t.login.block){ o.any=true; P.push('login block-for '+(t.login.blockFor||'120')+' attempts '+(t.login.attempts||'3')+' within '+(t.login.within||'60')); o.ver.push('show login');
+    if(String(t.login.quietNet||'').trim()){ var qn=parseCidr(t.login.quietNet); if(qn){ o.pre.push('ip access-list standard LOGIN-OK',' permit '+qn.net+' '+qn.wc,' exit'); P.push('login quiet-mode access-class LOGIN-OK'); } else C.warn('Login block: type the network that may still log in as network/prefix (e.g. 10.10.10.0/24).',d.name); } }
   if(t.priv.on){ o.any=true; P.push('username '+t.priv.user+' privilege '+t.priv.level+' secret '+t.priv.pass); String(t.priv.cmds||'').split(/\n+/).forEach(function(c){ c=c.trim(); if(c) P.push('privilege exec level '+t.priv.level+' '+c); });
     if(t.priv.enLevel) P.push('enable secret level '+t.priv.level+' '+t.priv.enPass);
     if(P.indexOf('aaa new-model')>=0&&!P.some(function(l){return /^aaa authorization exec default/.test(l);})) P.push('aaa authorization exec default local'); /* with aaa new-model the user's privilege level is ignored without this */

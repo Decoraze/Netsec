@@ -74,11 +74,11 @@ function appx(rack){ rack=rack||{};
   return {raw:false, n:n, f:f, isp2:i2, ok:(f>=0&&b+3<=255&&c>0), edge:lk+(b+1), edgeP:30, edgeMask:'255.255.255.252', isp:lk+(b+2), pub:mk(pre+m,29), pool1:pre+(m+1), pool2:pre+(m+(rack.poolUse==='all'?6:(+rack.poolUse>=1&&+rack.poolUse<=6)?+rack.poolUse:5)), stat:pre+(m+6), label:'rack '+row+String(rack.col||'D').toUpperCase()+(i2?', ISP2':'')}; }
 
 /* ---------------- state ---------------- */
-var SECRETS={user:'admin',pass:'Cisco123',enable:'Cisco123',tacKey:'tackey',radKey:'radkey',domain:'netsec.lab',ntpKey:'NTPKEY',ntpKeyId:'1'};
+var SECRETS={user:'admin',pass:'Cisco123',enable:'Cisco123',tacKey:'tackey',radKey:'radkey',domain:'netsec.lab',ntpKey:'NTPKEY',ntpKeyId:'1',vlanNames:''};
 function t3def(){ return {
   aaa:{on:false,srv:'tac',scope:'con',fallback:true,authzExec:false,authzCmd:false,acctExec:false,acctTac:false,acctCmd:false,enableSrv:false,tacIp:'',radIp:''},
   ssh:{on:false,acl:false,aclNet:'',timeout:'',retries:'',sshTimeout:''},
-  login:{failLog:false,okLog:false,block:false,blockFor:'120',attempts:'3',within:'60',conLocal:false,pwEnc:false},
+  login:{failLog:false,okLog:false,block:false,blockFor:'120',attempts:'3',within:'60',quietNet:'',conLocal:false,pwEnc:false},
   priv:{on:false,user:'HELPDESK',level:'5',pass:'Help123',cmds:'show running-config',enLevel:false,enPass:'cisco5'},
   view:{on:false,name:'SHOWVIEW',pass:'viewpass',cmds:'all show\nping',user:'',userPass:'',superOn:false,superName:'ALLVIEWS',superPass:'superpass'},
   ntp:{mode:'off',stratum:'3',auth:true,upKey:false,server:'',serveOnly:false,serveNet:''},
@@ -95,7 +95,7 @@ function cfgDef(type){
 function fill(o,d){ if(o==null||typeof o!=='object') return JSON.parse(JSON.stringify(d)); Object.keys(d).forEach(function(k){ var dv=d[k];
     if(dv!==null&&typeof dv==='object'&&!Array.isArray(dv)) o[k]=fill(o[k],dv); else if(o[k]===undefined) o[k]=Array.isArray(dv)?[]:dv; }); return o; }
 function newState(){ return {v:3,platform:'real',rack:{mode:'formula',row:1,col:'D',isp:'1',raw:{edge:'',isp:'',pub:'',pool1:'',pool2:'',stat:''}},secrets:JSON.parse(JSON.stringify(SECRETS)),
-  opts:{redundancy:'auto',track:false,seg:'auto',save:false,ospf:false},devices:[],cables:[],vlans:{},addr:{},question:'',qHist:[],dismissed:{},table:'',baseline:null,copied:{},nextId:1}; }
+  opts:{redundancy:'auto',track:false,seg:'auto',save:false,ospf:false},devices:[],cables:[],vlans:{},addr:{},question:'',qHist:[],dismissed:{},secretsSeen:{},table:'',baseline:null,copied:{},nextId:1}; }
 function normalise(st){ var d=newState(); st=fill(st,d); st.devices.forEach(function(x){ x.cfg=fill(x.cfg,cfgDef(x.type)); if(x.cfg.ranges) x.cfg.ranges.forEach(function(r){ fill(r,rangeDef()); }); }); st.cables.forEach(function(c){ if(!c.mode) c.mode='auto'; if(c.vlan==null) c.vlan=''; }); return st; }
 var PREFIX={router:'R',l2sw:'SW',l3sw:'DSW',fw:'FW',pc:'PC-',server:'Server',isp:'ISP',attacker:'Attacker'};
 function nextName(st,type){ var names={}; st.devices.forEach(function(d){ names[d.name.toLowerCase()]=1; }); var p=PREFIX[type]||'D';

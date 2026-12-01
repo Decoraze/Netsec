@@ -376,6 +376,7 @@ function qCheck(C,st){ var q=String(st.question||'').trim(); if(!q) return; var 
     if(/^NAT without overload: tick it/.test(h)&&any(function(d){return d.cfg&&d.cfg.natNoOverload;})) return;
     if(/mentioned: tick AAA on the device by hand/.test(h)&&any(function(d){return d.cfg&&d.cfg.t3&&d.cfg.t3.aaa&&d.cfg.t3.aaa.on;})) return;
     if(/^The paper wants some ports shut down/.test(h)) return;
+    if(/^Not in the tool/.test(h)){ var q1=h.match(/"([^"]+)"/); if(q1){ var key=q1[1].replace(/<[^>]*>/g,'').trim().split(/\s+/).slice(0,2).join(' ').toLowerCase(); if(key&&st.devices.some(function(d){ return String(d.cfg&&d.cfg.extra||'').toLowerCase().indexOf(key)>=0; })) return; } }
     out['h:'+h]='From the question, still to do: '+h; });
   Object.keys(out).forEach(function(k){ C.warn(out[k]); }); }
 /* Two equal static routes through two L3 switches, where one switch has a single cable into the PC VLAN: pulling that cable can black-hole replies */

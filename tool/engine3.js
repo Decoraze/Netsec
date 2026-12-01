@@ -202,7 +202,8 @@ function generate(C){
     if(relayTrust[d.id]) A(K,'ip dhcp relay information trust-all','The access switch keeps option 82 (the paper asks for it), so this relay must trust DHCP messages that carry it (Lab 1.5 notes)');
     var stp=(C.red&&trunks.length>0)||anyD('bpdu');
     if(stp) A(K,'spanning-tree mode rapid-pvst');
-    vl.forEach(function(v){ A(K,'vlan '+v); A(K,' name VLAN'+v); A(K,' exit'); });
+    var VN={}; String(S.vlanNames||'').replace(/(\d{1,4})\s*[=:]?\s*([A-Za-z][\w-]*)/g,function(_,n,nm){ VN[n]=nm; return _; });
+    vl.forEach(function(v){ A(K,'vlan '+v); A(K,' name '+(VN[v]||('VLAN'+v)),VN[v]?'VLAN '+v+' is named '+VN[v]+' as the paper asks (Names and secrets)':null,true); A(K,' exit'); });
     if(comp.dtag&&!natInUse){ A(K,'vlan '+NAT,!cfg.dtag?'Double tagging defence: the unused native VLAN '+NAT+' must exist on every switch of the trunk':null); A(K,' name NATIVE-UNUSED'); A(K,' exit'); }
     if(cfg.unusedShut&&!(comp.dtag&&UNU===NAT)){ A(K,'vlan '+UNU,(comp.dtag&&!/^\d+$/.test(String(cfg.unusedVlan||'').trim()))?'Unused ports go into their own VLAN '+UNU+': the native VLAN '+NAT+' must not be given to any access port':null); A(K,' name UNUSED'); A(K,' exit'); }
     if(comp.dtag) A(K,'vlan dot1q tag native',!cfg.dtag?'Double tagging defence is ticked on another switch of this trunk group; it must match on both ends':null);
@@ -408,7 +409,7 @@ function generate(C){
   var configs=order.map(function(d){ return isSwitch(d)?genSwitch(d):d.type==='fw'?genFw(d):genRouter(d); });
   if(C.red&&st.opts.redundancy==='auto') C.note('Topology','Redundancy: rapid-pvst + STP root'+(C.hsrpPossible?' + HSRP':''),'Auto-detected: '+(C.hsrpPossible?'two L3 switches serve the same VLANs':'the switches form a loop')+'. Untick Redundancy on the L3 switch if the question does not ask for it');
   if(C.pt) C.warn('Packet Tracer mode: lines ending in !PT are PT-only. Never type them on the real rack.');
-  Object.keys(S).forEach(function(k){ if(k!=='ntpKeyId'&&S[k]===SECRETS[k]){ var used=configs.some(function(c){return c.L.some(function(l){return l.s.indexOf(S[k])>=0;})||c.part2.some(function(l){return l.indexOf(S[k])>=0;});}); if(used) C.assumedSecrets=(C.assumedSecrets||[]).concat([k]); } });
+  Object.keys(S).forEach(function(k){ if(k!=='ntpKeyId'&&k!=='vlanNames'&&!(st.secretsSeen&&st.secretsSeen[k])&&S[k]===SECRETS[k]){ var used=configs.some(function(c){return c.L.some(function(l){return l.s.indexOf(S[k])>=0;})||c.part2.some(function(l){return l.indexOf(S[k])>=0;});}); if(used) C.assumedSecrets=(C.assumedSecrets||[]).concat([k]); } });
   if(C.assumedSecrets) C.warn('Assumed values still in the configs ('+C.assumedSecrets.map(function(k){return {user:'username',pass:'password',enable:'enable secret',tacKey:'TACACS+ key',radKey:'RADIUS key',domain:'domain name',ntpKey:'NTP key'}[k];}).join(', ')+'). Change them in "Names and secrets" if the paper gives its own.');
   C.FX=FX; C.webs=webs;
   return {configs:configs,order:order};

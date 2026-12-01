@@ -146,3 +146,4 @@
   - Warning text: a DAI-only switch with a recovery time now explains that DAI shuts a port only on an ARP flood and how to add the arp-inspection cause (type a DAI rate). Configs unchanged.
   - Typed Appendix A: warns when the edge address is the network/broadcast address or sits inside the public block.
   - Regression: configs identical to 61d372b on all 1,637 states; sheet reader unchanged; all page tests pass.
+- 17:35 (asked for by Aurelius): Dark mode / Light mode button in the top bar. Display only (the page is inverted with hues kept); remembered per browser; light by default.

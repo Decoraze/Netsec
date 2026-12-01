@@ -158,6 +158,10 @@ document.addEventListener('click',function(e){ var b=e.target&&e.target.closest?
   if(a==='apply') s.apply.forEach(function(p){ E.setPath(st,p[0],p[1]); });
   else if(a==='keep'){ st.dismissed=st.dismissed||{}; st.dismissed[s.id]=true; }
   changed(); });
+/* ---------- light / dark mode (display only) ---------- */
+(function(){ var KEYT='ict2217-theme', b=document.getElementById('bTheme'); function apply(t){ if(t==='dark') document.documentElement.setAttribute('data-theme','dark'); else document.documentElement.removeAttribute('data-theme'); if(b) b.textContent=t==='dark'?'Light mode':'Dark mode'; }
+  var t0='light'; try{ t0=localStorage.getItem(KEYT)||'light'; }catch(e){} apply(t0);
+  if(b) b.addEventListener('click',function(){ var t=document.documentElement.getAttribute('data-theme')==='dark'?'light':'dark'; apply(t); try{ localStorage.setItem(KEYT,t); }catch(e){} }); })();
 window.TOOL={get state(){return st;},get result(){return R;},set:function(s){replaceState(s);},refresh:changed,pasteText:function(n){ var k=R&&R.configs.filter(function(x){return x.name===n;})[0]; return k?pasteText(k):null; }};
 load(); bindCanvas(); bindPanel(); bindGrid(); bindRack(); bindSecrets(); bindQ(); bindOut(); bindTop(); fit(); setMode('select'); all();
 var rzT=null; window.addEventListener('resize',function(){ clearTimeout(rzT); rzT=setTimeout(function(){ if(fit()){ renderCanvas(); schedSave(); } },200); });

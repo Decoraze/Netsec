@@ -83,7 +83,9 @@ function generate(C){
     if(ps.length) K.ver.push('show ip dhcp binding','show ip dhcp pool'); }
   /* OSPF area 0 (ICT1013 Lab 7b) when the paper asks for it: routers and L3 switches exchange their routes, so the static routes between them are left out.
      A firewall and the ISP do not speak OSPF here: routes whose next hop is one of those stay static, and a static default route is handed to the others. */
-  function routes(K,d){ var r=C.rt[d.id]; if(!r) return; var n=0, osp=!!st.opts.ospf&&(d.type==='router'||d.type==='l3sw'), isO=function(id){ var x=D[id]; return !!(x&&(x.type==='router'||x.type==='l3sw')); };
+  function routes(K,d){ var r=C.rt[d.id]; if(!r) return; var n=0, isO=function(id){ var x=D[id]; return !!(x&&(x.type==='router'||x.type==='l3sw')); };
+    /* only devices that have an OSPF neighbour run it: an edge router whose only inside neighbour is the firewall keeps its static routes */
+    var osp=!!st.opts.ospf&&(d.type==='router'||d.type==='l3sw')&&r.conn.some(function(c){ return c.seg.net&&c.seg.kind!=='wan'&&!vrfPort(d,c.m.port)&&c.seg.rm.some(function(m){ return m.d!==d&&isO(m.d.id); }); });
     var keepDef=!!r.def&&(!osp||!!r.def.isp||!isO(r.def.to));
     if(osp){ var nets=[], pas=[]; r.conn.forEach(function(c){ if(!c.seg.net||c.seg.kind==='wan'||vrfPort(d,c.m.port)) return; if(nets.indexOf(c.seg.net.key)<0){ nets.push(c.seg.net.key); if(nets.length===1) A(K,'router ospf 1'); A(K,' network '+c.seg.net.net+' '+c.seg.net.wc+' area 0'); }
         var nb=c.seg.rm.some(function(m){ return m.d!==d&&isO(m.d.id); }); if(c.seg.kind==='vlan'||!nb) pas.push(c.m.port); });

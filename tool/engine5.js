@@ -77,9 +77,10 @@ function detect(st,raw){ var acts=[], hints=[], t=String(raw||'').replace(/[â€“â
     if(dn&&dn.cfg.t3&&dn.cfg.t3.netflow){ tick(dn.cfg,'t3.netflow.src',expandPort(pm2[1].replace(/\s/g,'')),dn.name+': NetFlow export source '+pm2[1]); } })();
 
   // NTP key number and key text: "MD5 authentication with key number 5 and key string NTP6E", "key 1 SUPERSECRET"
-  t.split(/(?<=\.)\s+/).forEach(function(se){ if(!/\bntp\b|clock|\btime\b/i.test(se)) return; var km=se.match(/\bkey\s*(?:number|id|no\.?)?\s*(\d{1,5})\b(?:,?\s+(?!and\b|with\b|for\b|on\b|to\b|is\b|as\b|the\b|string\b|text\b|md5\b)["']?([A-Za-z0-9!@#$%^&*_\-]{3,})["']?)?/i), ks=se.match(/(?:key\s+string|key\s+text|string|password)\s+(?:of\s+|is\s+)?["']?([A-Za-z0-9!@#$%^&*_\-]{3,})["']?/i);
+  t.split(/(?<=\.)\s+/).forEach(function(se){ if(!/\bntp\b|clock|\btime\b/i.test(se)) return; var km=se.match(/\bkey\s*(?:number|id|no\.?)?\s*(\d{1,5})\b(?:,?\s+(?!and\b|with\b|for\b|on\b|to\b|is\b|as\b|the\b|string\b|text\b|md5\b|key\b)["']?([A-Za-z0-9!@#$%^&*_\-]{3,})["']?)?/i), ks=se.match(/(?:key\s+string|key\s+text|string|password)\s+(?:of\s+|is\s+)?["']?([A-Za-z0-9!@#$%^&*_\-]{3,})["']?/i);
     if(km&&String(st.secrets.ntpKeyId||'1')!==km[1]){ var o1=st.secrets.ntpKeyId; st.secrets.ntpKeyId=km[1]; acts.push({label:'NTP key number '+km[1],undo:function(){ st.secrets.ntpKeyId=o1; }}); }
-    var kt=(ks&&ks[1])||(km&&km[2]); if(kt&&st.secrets.ntpKey!==kt){ var o2=st.secrets.ntpKey; st.secrets.ntpKey=kt; acts.push({label:'NTP key text '+kt,undo:function(){ st.secrets.ntpKey=o2; }}); } });
+    var kx=se.match(/\b(?:authentication\s+)?key\s+(?!(?:number|id|no|string|text|chain|and|with|for|on|to|is|as|the|of|that|in|md5)\b)["']?([A-Za-z][A-Za-z0-9!@#$%^&*_\-]{2,})["']?/i);
+    var kt=(ks&&ks[1])||(km&&km[2])||(kx&&kx[1]); if(kt&&st.secrets.ntpKey!==kt){ var o2=st.secrets.ntpKey; st.secrets.ntpKey=kt; acts.push({label:'NTP key text '+kt,undo:function(){ st.secrets.ntpKey=o2; }}); } });
 
   // DHCP addresses the paper keeps out of the pool: "the addresses 192.168.20.1 to 192.168.20.50 are kept for fixed hosts",
   // "the first 30 IP addresses of each of these two VLANs are not handed out", ".250 - .254 are excluded"
@@ -212,7 +213,7 @@ function applyTable(st,text){ var rep=[], prev=null, C=analyse(st), dhcpV={};
         if(a2){ dev=a2; i=2; prev=dev; } else if(a1){ dev=a1; i=1; prev=dev; } else if(wb.length===1){ dev=wb[0]; i=/^server$/i.test(tok[1]||'')?2:1; prev=dev; }
         else { rep.push({line:raw,ok:false,msg:'no device named "'+tok[0]+'" on the canvas. Use the name shown on the canvas as the first word, or rename the device'}); return; } } }
     if(!dev){ rep.push({line:raw,ok:false,msg:'no device with that name on the canvas'}); return; }
-    var port=null, rng=null, pfx=null, quads=[], mode=null, seenVal=false, pick=null, pubB=false, rowVlan=null, subV=null, suitM=false, loop=false, remap='';
+    var nDh=0, port=null, rng=null, pfx=null, quads=[], mode=null, seenVal=false, pick=null, pubB=false, rowVlan=null, subV=null, suitM=false, loop=false, remap='';
     for(;i<tok.length;i++){ var x=tok[i], m;
       if(/^[A-Za-z]/.test(x)&&/\d/.test(x)) x=x.replace(/(^[A-Za-z]+|\/)0+(?=\d)/g,'$1'); /* G01/0/1 is G1/0/1 */
       if(/^(lo|loopback)$/i.test(x)&&/^\d+$/.test(tok[i+1]||'')&&(dev.type==='router'||dev.type==='l3sw')){ port='Loopback'+tok[i+1]; loop=true; i++; continue; }
@@ -223,7 +224,7 @@ function applyTable(st,text){ var rep=[], prev=null, C=analyse(st), dhcpV={};
       if(/^(FIRSTUSABLE|LASTUSABLE|first|last)$/.test(x)||/^(first|last)$/i.test(x)){ pick=/^f/i.test(x)?'first':'last'; seenVal=true; continue; }
       if(x==='SUITMASK'||/^mask$/i.test(x)){ suitM=true; continue; }
       if(x==='PUBBLOCK'){ pubB=true; seenVal=true; continue; }
-      if(x==='APPX'){ mode='appx'; seenVal=true; continue; } if(x==='SUITABLE'){ if(quads.length) continue; /* a Suitable after the address is the mask or gateway column */ mode='suit'; seenVal=true; continue; } if(/^dhcp$/i.test(x)){ mode='dhcp'; seenVal=true; continue; }
+      if(x==='APPX'){ mode='appx'; seenVal=true; continue; } if(x==='SUITABLE'){ if(quads.length) continue; /* a Suitable after the address is the mask or gateway column */ mode='suit'; seenVal=true; continue; } if(/^dhcp$/i.test(x)){ if(mode==='dhcp'){ nDh++; if(!(nDh===2&&pfx===null)&&!quads.length) quads.push(null); continue; } mode='dhcp'; nDh=1; seenVal=true; continue; }
       if((m=x.match(/^\/(\d{1,2})$/))){ pfx=+m[1]; continue; }
       if(/^\d{1,2}$/.test(x)&&+x>=8&&+x<=32&&pfx===null&&seenVal){ pfx=+x; continue; }
       if((m=x.match(/^(\d+\.\d+\.\d+\.\d+)(?:\/(\d{1,2}))?$/))){ if(m[2]==null&&pfx===null&&/^255\./.test(x)&&parsePrefix(x)!==null&&seenVal){ pfx=parsePrefix(x); continue; } if(ip2n(m[1])===null) continue; quads.push(m[1]); if(m[2]!=null&&pfx===null) pfx=+m[2]; seenVal=true; continue; }
@@ -234,6 +235,7 @@ function applyTable(st,text){ var rep=[], prev=null, C=analyse(st), dhcpV={};
     if(pick&&pubB){ var pb=C.A&&C.A.pub; if(!pb){ rep.push({line:raw,ok:false,msg:'the public block is not known yet: set the rack (Appendix A) first'}); return; } quads.unshift(pick==='first'?pb.first:pb.last); if(pfx===null) pfx=pb.p; pick=null; }
     if(pick){ var un=(quads[0]&&pfx!==null&&pfx<=30)?mk(quads[0],pfx):null; if(!un){ rep.push({line:raw,ok:false,msg:'"'+pick+' usable" needs the network and prefix on the same line, for example 192.168.30.80/29 '+pick+' usable'}); return; } quads[0]=(pick==='first'?un.first:un.last); }
     var ip=null, gw=null, dns=null; if(mode){ gw=quads[0]||null; dns=quads[1]||null; } else { ip=quads[0]||null; gw=quads[1]||null; dns=quads[2]||null; }
+    if(gw&&!dns&&/^(8\.8\.8\.8|8\.8\.4\.4|1\.1\.1\.1|1\.0\.0\.1|9\.9\.9\.9)$/.test(gw)){ dns=gw; gw=null; } /* a public DNS server in the gateway column is the DNS */
     var swRow=isSwitch(dev)&&(rng||(port&&((C.ranges[dev.id]||[]).some(function(r){return r.set[port];})||rowVlan)));
     if(isHost(dev)||swRow){
       if(rng||port){ var ports=rng?rng.ports:[port], hit=null, hsw=null; (function(){ var first=isSwitch(dev)?[dev]:[]; if(isHost(dev)) st.cables.forEach(function(c){ var o=c.a.dev===dev.id?c.b.dev:(c.b.dev===dev.id?c.a.dev:null); var od=o&&st.devices.filter(function(x){return x.id===o;})[0]; if(od&&isSwitch(od)&&first.indexOf(od)<0) first.push(od); }); return first.concat(st.devices.filter(function(x){return first.indexOf(x)<0;})); })().forEach(function(swd){ (C.ranges[swd.id]||[]).forEach(function(r){ if(!hit&&ports.some(function(p){return r.set[p];})){ hit=r; hsw=swd; } }); });
@@ -248,7 +250,7 @@ function applyTable(st,text){ var rep=[], prev=null, C=analyse(st), dhcpV={};
       var key=dev.id+'|NIC', hm=C.mem[key], hvn=(hm&&hm.seg.kind==='vlan')?hm.seg.vlan:(rowVlan||null), hv=hvn?(st.vlans[hvn]=st.vlans[hvn]||{}):null; if(hv){ if(gw) hv.gw=gw; if(pfx!==null) hv.prefix=String(pfx); if(dns) hv.dns=dns; if(gw||pfx!==null) delete hv.assumed; }
       if(mode==='suit'||mode==='appx'){ delete st.addr[key]; rep.push({line:raw,ok:true,msg:dev.name+': filled in automatically (suitable IP)'}); return; }
       if(mode==='dhcp'){ dev.cfg.mode='dhcp'; delete st.addr[key]; if(hv){ hv.mode='dhcp'; delete hv.byPc; dhcpV[hvn]=1; } rep.push({line:raw,ok:true,msg:dev.name+': DHCP client'+(hvn?' (VLAN '+hvn+' on DHCP)':'')}); return; }
-      if(ip){ st.addr[key]={ip:ip,p:pfx!==null?String(pfx):''}; if(dev.cfg.mode==='dhcp') dev.cfg.mode='auto'; var sv='';
+      if(ip){ st.addr[key]={ip:ip,p:pfx!==null?String(pfx):''}; if(gw&&!hv) st.addr[key].gw=gw; /* the gateway this host's row names: a "Suitable IP" router or firewall port in its subnet takes it */ if(dev.cfg.mode==='dhcp') dev.cfg.mode='auto'; var sv='';
         if(hv&&!serverish(dev)&&!dhcpV[hvn]){ hv.mode='static'; hv.byPc=dev.id; sv='. VLAN '+hvn+' set to static: no DHCP pool or relay for it. If other PCs in VLAN '+hvn+' use DHCP, set it back to DHCP in the grid'; }
         rep.push({line:raw,ok:true,msg:dev.name+' = '+ip+(pfx!==null?'/'+pfx:'')+sv+pubNote}); return; }
       rep.push({line:raw,ok:false,msg:'no IP address found in this line'}); return; }

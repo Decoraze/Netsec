@@ -124,3 +124,9 @@
   - Reader: "PC-B must not / cannot access the Internet", "… but PC-B is not", "VLAN 40 cannot access the Internet" tick it; "Only PC-A can …" gives a hint. Spoofing / attack / "from the Internet" sentences are ignored.
   - Explain rows and a demo proof (ping 8.8.8.8 fails, the other PC still answers; show access-lists NO-INTERNET-40).
   - Regression: configs, warnings and explain rows identical on all 1,637 states while unticked; reader output unchanged on S1–S5, Paper D and PY1–PY9; page test tool/nonetui.js (11 checks).
+- 16:50 (from JY's OPEN-FAULTS list on d6297a9, re-run on 61d372b; waiting for Aurelius's yes before push):
+  - C2: a PC row "DHCP | DHCP | DHCP | 8.8.8.8" no longer makes 8.8.8.8 the VLAN gateway (the pool used to vanish, reported "ok"). DHCP in the mask/gateway column is a blank; a public DNS address alone in the gateway column is read as the DNS.
+  - C4: a router/firewall port given as "Suitable IP" takes the gateway that a fixed host's row in its subnet names (FW1 E1/3 .30, not .17), in either row order.
+  - C5: NTP key text read from "using authentication key NTPKEY1", "key number 7, key NTP-pa55w0rd", "authentication using key NETSEC2217" (Set 3 Q2 was missed before).
+  - A5: with OSPF on, a router or L3 switch with no OSPF neighbour (the edge router behind the firewall) keeps static routes and gets no router ospf block. tool/ospf.js updated (it expected the neighbour-less block).
+  - Regression: configs identical on all 1,637 states; reader output unchanged on S1–S5, Paper D, PY1–PY9 except the Set 3 NTP key now read; all page tests pass.

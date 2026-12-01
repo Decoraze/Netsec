@@ -65,6 +65,8 @@ function appx(rack){ rack=rack||{};
   if(rack.mode==='raw'){ var r=rack.raw||{}, e=parseCidr(r.edge)||(ip2n(r.edge)!==null?mk(r.edge,30):null), pub=parseCidr(r.pub);
     var o={raw:true, ok:!!e, edge:e?e.ip:'', edgeP:e?e.p:30, edgeMask:e?e.mask:'255.255.255.252', isp:(r.isp||'').trim(), pub:pub, pool1:(r.pool1||'').trim(), pool2:(r.pool2||'').trim(), stat:(r.stat||'').trim(), label:'typed Appendix A'};
     if(e&&!o.isp){ o.isp=(e.ipn===e.netn+1)?n2ip(e.netn+2):n2ip(e.netn+1); }
+    if(e&&e.p<31&&(e.ipn===e.netn||e.ipn===e.bcn)) o.bad='Appendix A (typed): the edge address '+e.ip+'/'+e.p+' is the '+(e.ipn===e.netn?'network':'broadcast')+' address of its subnet, so the router will refuse it. Type the edge interface address, e.g. 172.17.9.17/30.';
+    else if(e&&pub&&e.ipn>=pub.netn&&e.ipn<=pub.bcn) o.bad='Appendix A (typed): the edge address '+e.ip+' sits inside the public block '+pub.key+'. The edge (ISP link) address and the public block are two different rows of Appendix A.';
     if(pub){ if(!o.pool1) o.pool1=n2ip(pub.netn+1); if(!o.pool2){ var pu=rack.poolUse; o.pool2=pu==='all'?n2ip(pub.bcn-1):(+pu>=1&&+pu<=pub.bcn-pub.netn-1)?n2ip(pub.netn+(+pu)):n2ip(pub.bcn-2); } if(!o.stat) o.stat=n2ip(pub.bcn-1); }
     return o; }
   var c='ABCDEF'.indexOf(String(rack.col||'D').toUpperCase())+1, row=+rack.row||1, n=row*10+c, f=n-4*row-6, b=4*f, t=8*f, q=Math.floor(t/256), m=((t%256)+256)%256, pre='203.149.'+(210+q)+'.';
@@ -129,7 +131,7 @@ function analyse(st){
   function warn(m,dev){ C.W.push({m:m,dev:dev||''}); }
   C.warn=warn;
   C.note=function(dev,line,why){ C.auto.push({dev:dev,line:line,why:why}); };
-  C.A=appx(st.rack);
+  C.A=appx(st.rack); if(C.A&&C.A.bad) warn(C.A.bad);
 
   /* --- ranges + transit --- */
   C.ranges={}; C.transit={};
@@ -762,7 +764,7 @@ function generate(C){
     sh.forEach(function(h){ var rg=h.port?rangeOfPort(rs,expandPort(h.port)):null; if(rg&&(rg.r.d.ipsg||rg.r.d.ipsgm)) A(K,'ip source binding '+h.mac+' vlan '+rg.vlan+' '+h.ip+' interface '+expandPort(h.port)); });
     var err=String(cfg.errSec||'').trim();
     if(err){ var n0=K.L.length; if((anyD('mac')||anyD('ipsgm'))&&(cfg.psViol||'shutdown')==='shutdown') A(K,'errdisable recovery cause psecure-violation'); if(anyD('bpdu')) A(K,'errdisable recovery cause bpduguard'); if(anyD('starv')) A(K,'errdisable recovery cause dhcp-rate-limit'); if(anyD('dai')&&String(cfg.daiRate||'').trim()) A(K,'errdisable recovery cause arp-inspection');
-      if(K.L.length>n0) A(K,'errdisable recovery interval '+err); else C.warn('Errdisable recovery is set but no defence that shuts a port is ticked.',d.name); K.ver.push('show interfaces status err-disabled'); }
+      if(K.L.length>n0) A(K,'errdisable recovery interval '+err); else C.warn(anyD('dai')?'No recovery line was written. DAI only shuts a port when a PC sends more than 15 ARP packets a second (an ARP flood); forged ARP replies are just dropped. To cover that case too, type 15 in "DAI rate" on this switch: the tool then adds errdisable recovery cause arp-inspection and the interval.':'Errdisable recovery is set but no defence that shuts a port is ticked.',d.name); K.ver.push('show interfaces status err-disabled'); }
     if(t3) t3.pre.forEach(function(l){A(K,l);});
     // routed ports (L3 switch)
     routed.forEach(function(e){ var x=ipS(d.id+'|'+e.port), s=C.segOf[d.id+'|'+e.port]; A(K,'interface '+e.port); A(K,' no switchport');
@@ -1360,7 +1362,7 @@ function suggestions(C,configs,st){ var out=[], dis=st.dismissed||{}, idx={}, QT
   function asks(re,vlan){ return qLines().some(function(L){ if(!re.test(L)) return false; if(vlan==null) return true; var m=L.match(/ VLAN (\d+)/); return !m||String(m[1])===String(vlan); }); }
   /* plain keyword guard: any of these words in the question counts as asking, even if the reader did not tick it */
   var KW={starv:/starv|exhaust|snooping|rate[- ]limit/i,rogue:/rogue|dhcp spoof|unauthori[sz]ed|fake|illegitimate|snooping/i,dai:/\bARP\b|\bDAI\b|arp inspection/i,ipsg:/\bIP (?:address )?spoof|source guard|IPSG|ip verify/i,ipsgm:/MAC (?:address )?spoof|IP \+ MAC|IP and MAC|source guard|IPSG/i,mac:/MAC (?:address )?flood|\bCAM\b|MAC (?:address )?table (?:overflow|flood)|port[- ]security|maximum (?:of )?\d+ MAC/i,dtp:/switch spoof|\bDTP\b|VLAN hopping|trunk(?:ing)? negotiat|dynamic trunking|nonegotiate/i,bpdu:/\bSTP\b|spanning|BPDU|root bridge|root guard|portfast/i,
-    scan:/scan|sweep|reconnaiss/i,edgeIn:/scan|sweep|reconnaiss/i,syn:/\bSYN\b/i,slow:/slowloris|slow (?:http|read|post)/i,antiSpoof:/spoof/i,bogonIn:/bogon|spoof/i,smurf:/smurf|directed broadcast/i,dtag:/double[- ]?tag|VLAN hopping|native VLAN/i};
+    scan:/scan|sweep|reconnaiss/i,edgeIn:/scan|sweep|reconnaiss/i,syn:/\bSYN\b/i,slow:/slowloris|slow (?:http|read|post)/i,antiSpoof:/spoof/i,bogonIn:/bogon|special-use|martian|spoof[^.]{0,80}(?:into\s+(?:your|our|the)\s+network|from\s+(?:the\s+)?internet|external)|(?:external|outside|internet)[^.]{0,80}spoof|private\s+(?:source\s+)?address/i,smurf:/smurf|directed broadcast/i,dtag:/double[- ]?tag|VLAN hopping|native VLAN/i};
   function kw(k){ return KW[k]?KW[k].test(q):false; }
   /* only judge a tick against text that is a real security section and names that device: Detect is often pressed on one sentence (e.g. the NAT one) */
   var hasAtk=/defen[cd]|attack|security|protect|prevent/i.test(q);
@@ -1378,6 +1380,10 @@ function suggestions(C,configs,st){ var out=[], dis=st.dismissed||{}, idx={}, QT
   /* 6. a VLAN turned static by one fixed PC's table row, while a DHCP server is set */
   var hasDhcpSrv=st.devices.some(function(d){ return (d.cfg&&d.cfg.dhcpServer)||(d.cfg&&d.cfg.roles&&d.cfg.roles.dhcp); });
   Object.keys(st.vlans||{}).forEach(function(v){ var vi=st.vlans[v]||{}; if(vi.mode!=='static'||!vi.byPc||!hasDhcpSrv) return; var pc=st.devices.filter(function(d){return d.id===vi.byPc;})[0]; if(!pc) return;
+    /* only when the question puts this VLAN on DHCP, or another PC in it has no fixed address */
+    var vSaysDhcp=q.split(/(?<=[.;])\s+/).some(function(se){ return new RegExp('\\bVLAN\\s*'+v+'\\b','i').test(se)&&/dhcp|obtain|lease|dynamic/i.test(se)&&!/fixed|static/i.test(se); });
+    var otherDyn=(C.segs||[]).some(function(s0){ return s0.kind==='vlan'&&String(s0.vlan)===String(v)&&s0.hosts.some(function(h){ return h.d!==pc&&h.d.type!=='attacker'&&!(st.addr[h.key]&&st.addr[h.key].ip); }); });
+    if(!vSaysDhcp&&!otherDyn) return;
     add('vstat:'+v,'VLAN '+v+' back to DHCP?','VLAN '+v+' has no DHCP pool or relay because '+pc.name+'\'s table row gives it a fixed address. If the other PCs in VLAN '+v+' get their address by DHCP, set it back to DHCP ('+pc.name+' keeps its fixed address; keep it out of the pool in the grid).',[['vlans.'+v+'.mode','dhcp'],['vlans.'+v+'.byPc',null]]); });
   /* 5. DHCP defences on a VLAN whose PCs use fixed addresses */
   st.devices.forEach(function(d){ (d.cfg.ranges||[]).forEach(function(r,j){ if(!r.d||!(r.d.starv||r.d.rogue)) return; if(!(C.vlanStatic?C.vlanStatic(r.vlan):((st.vlans||{})[r.vlan]||{}).mode==='static')) return;
@@ -1417,6 +1423,7 @@ function detect(st,raw){ var acts=[], hints=[], t=String(raw||'').replace(/[â€“â
   var anch=[], re1=/(?:security|defen[cs]es?|protection)\s+(?:on|at|in)\s+(?:the\s+)?(?:(?:access\s+|edge\s+|distribution\s+)?(?:switch|router|firewall)\s+)?([A-Za-z][\w-]*)/gi;
   while((m=re1.exec(t))){ var d1=devByName(st,m[1]); if(d1) anch.push({pos:m.index,d:d1}); }
   var re2=/configure\s+([A-Za-z][\w-]*)\s+to\s+(?:defend|prevent|protect|stop|mitigate)/gi; while((m=re2.exec(t))){ var d2=devByName(st,m[1]); if(d2) anch.push({pos:m.index,d:d2}); }
+  var re3=/\b(?:and\s+)?on\s+(?:the\s+)?(?:(?:access|edge|distribution)\s+)?(?:switch\s+|router\s+|firewall\s+)?([A-Za-z][\w-]*)\s+to\s+(?:defend|prevent|protect|stop|mitigate)/gi; while((m=re3.exec(t))){ var d3=devByName(st,m[1]); if(d3&&!anch.some(function(a){ return a.d===d3&&Math.abs(a.pos-m.index)<12; })) anch.push({pos:m.index,d:d3}); } anch.sort(function(a,b){return a.pos-b.pos;});
   anch.sort(function(a,b){return a.pos-b.pos;});
   function anchor(pos,pred){ var a=null; anch.forEach(function(x){ if(x.pos<pos) a=x.d; }); return (a&&pred(a))?a:null; }
   function tick(obj,path,val,label){ var old=getPath(obj,path); if(old===val){ acts.push({label:label+' (already set)',undo:null}); return; } setPath(obj,path,val); acts.push({label:label,undo:function(){ setPath(obj,path,old); }}); }
@@ -1583,9 +1590,13 @@ function detect(st,raw){ var acts=[], hints=[], t=String(raw||'').replace(/[â€“â
      only when the subject stands right before the negation and the verb is followed by "the Internet" */
   (function(){ var SUBJ="((?:PCs?|hosts?|users?)\\s+(?:in|on|of)\\s+VLAN\\s*\\d+|VLAN\\s*\\d+(?:\\s+(?:PCs?|hosts?|users?))?|[A-Za-z][\\w-]*\\d[\\w-]*|[A-Za-z]+-[A-Za-z0-9][\\w-]*)";
     var NEG="(?:must\\s+not|cannot|can\\s+not|can't|should\\s+not|shall\\s+not|may\\s+not|(?:is|are)\\s+not\\s+(?:allowed|permitted|able)\\s+to|(?:is|are)\\s+(?:blocked|denied|prevented)\\s+from|(?:is|are)\\s+unable\\s+to)";
-    var VERB="(?:be\\s+able\\s+to\\s+)?(?:access(?:ing)?|reach(?:ing)?|brows(?:e|ing)|surf(?:ing)?|us(?:e|ing)|connect(?:ing)?\\s+to|go(?:ing)?\\s+out\\s+to)\\s+(?:the\\s+)?internet\\b";
-    var re1=new RegExp(SUBJ+"\\s+"+NEG+"\\s+"+VERB,"gi"), re2=new RegExp("\\b(?:access|reach|browse|use)\\s+(?:the\\s+)?internet\\b[^.;]{0,60}?\\bbut\\s+"+SUBJ+"\\s+(?:is\\s+not|are\\s+not|isn't|aren't|cannot|can't|can\\s+not|must\\s+not|does\\s+not|do\\s+not)\\b","gi"), mm, subs=[];
-    while((mm=re1.exec(t))) subs.push(mm[1]); while((mm=re2.exec(t))) subs.push(mm[1]);
+    var VERB="(?:be\\s+able\\s+to\\s+)?(?:access(?:ing)?|reach(?:ing)?|brows(?:e|ing)|surf(?:ing)?|us(?:e|ing)|connect(?:ing)?\\s+to|go(?:ing)?\\s+out\\s+to)\\s+(?:the\\s+)?internet\\b(?!\\s+(?:with|using|unless|without|through|via|except|by|if|when)\\b)";
+    var SUBJI="(?:"+SUBJ.slice(1,-1)+")", SUBJ2="("+SUBJI+"(?:\\s*(?:,|and)\\s*"+SUBJI+")*)";
+    var re1=new RegExp(SUBJ2+"\\s+"+NEG+"\\s+"+VERB,"gi"), re2=new RegExp("\\b(?:access|reach|browse|use)\\s+(?:the\\s+)?internet\\b[^.;]{0,60}?\\b(?:but|while|whereas)\\s+"+SUBJ2+"\\s+(?:is\\s+not|are\\s+not|isn't|aren't|cannot|can't|can\\s+not|must\\s+not|does\\s+not|do\\s+not|should\\s+not)(?:\\s+(?:be\\s+)?(?:able|allowed|permitted)(?:\\s+to)?)?\\s*(?=[.;,)]|$)","gi"), mm, subs=[];
+    function split(x){ return x.split(/\s*(?:,|\band\b)\s*/i).filter(function(y){ return y&&y.trim(); }); }
+    while((mm=re1.exec(t))) subs=subs.concat(split(mm[1])); while((mm=re2.exec(t))) subs=subs.concat(split(mm[1]));
+    var re3=new RegExp("\\b(?:block|prevent|stop|bar|deny)\\s+"+SUBJ2+"\\s+from\\s+(?:accessing|reaching|using|browsing)\\s+(?:the\\s+)?internet\\b(?!\\s+(?:with|using|unless|without|through|via|except|by|if|when)\\b)","gi"); while((mm=re3.exec(t))) subs=subs.concat(split(mm[1]));
+    if(!subs.length&&/\binternet\b/i.test(t)&&/\bbut\s+not\s+(?:to\s+)?(?:the\s+)?internet\b|\bno\s+(?:internet\s+access|access\s+to\s+the\s+internet)\b|\bdenied\s+(?:internet\s+access|access\s+to\s+the\s+internet)\b|\bblocked\s+from\s+(?:the\s+)?internet\b|\bwithout\s+internet\s+access\b/i.test(t)) hints.push('Some PC may be barred from the Internet: if so, tick "No Internet for this VLAN" on its port range (or "No Internet" on a fixed-address PC).');
     function hostRange(h){ var hit=null; st.cables.forEach(function(c){ if(hit) return; var me=c.a.dev===h.id?c.a:(c.b.dev===h.id?c.b:null), ot=me===c.a?c.b:c.a; if(!me) return; var sw=st.devices.filter(function(x){return x.id===ot.dev;})[0]; if(!sw||!isSwitch(sw)) return;
         (sw.cfg.ranges||[]).forEach(function(r){ var pr=parseRange(r.ports); if(!hit&&pr&&!pr.bad&&pr.ports.indexOf(expandPort(ot.port))>=0) hit={sw:sw,r:r}; }); }); return hit; }
     subs.forEach(function(sj){ var vm=sj.match(/vlan\s*(\d+)/i);

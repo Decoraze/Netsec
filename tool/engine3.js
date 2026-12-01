@@ -197,7 +197,7 @@ function generate(C){
     sh.forEach(function(h){ var rg=h.port?rangeOfPort(rs,expandPort(h.port)):null; if(rg&&(rg.r.d.ipsg||rg.r.d.ipsgm)) A(K,'ip source binding '+h.mac+' vlan '+rg.vlan+' '+h.ip+' interface '+expandPort(h.port)); });
     var err=String(cfg.errSec||'').trim();
     if(err){ var n0=K.L.length; if((anyD('mac')||anyD('ipsgm'))&&(cfg.psViol||'shutdown')==='shutdown') A(K,'errdisable recovery cause psecure-violation'); if(anyD('bpdu')) A(K,'errdisable recovery cause bpduguard'); if(anyD('starv')) A(K,'errdisable recovery cause dhcp-rate-limit'); if(anyD('dai')&&String(cfg.daiRate||'').trim()) A(K,'errdisable recovery cause arp-inspection');
-      if(K.L.length>n0) A(K,'errdisable recovery interval '+err); else C.warn('Errdisable recovery is set but no defence that shuts a port is ticked.',d.name); K.ver.push('show interfaces status err-disabled'); }
+      if(K.L.length>n0) A(K,'errdisable recovery interval '+err); else C.warn(anyD('dai')?'No recovery line was written. DAI only shuts a port when a PC sends more than 15 ARP packets a second (an ARP flood); forged ARP replies are just dropped. To cover that case too, type 15 in "DAI rate" on this switch: the tool then adds errdisable recovery cause arp-inspection and the interval.':'Errdisable recovery is set but no defence that shuts a port is ticked.',d.name); K.ver.push('show interfaces status err-disabled'); }
     if(t3) t3.pre.forEach(function(l){A(K,l);});
     // routed ports (L3 switch)
     routed.forEach(function(e){ var x=ipS(d.id+'|'+e.port), s=C.segOf[d.id+'|'+e.port]; A(K,'interface '+e.port); A(K,' no switchport');

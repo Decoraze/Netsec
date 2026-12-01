@@ -413,7 +413,7 @@ function suggestions(C,configs,st){ var out=[], dis=st.dismissed||{}, idx={}, QT
   function asks(re,vlan){ return qLines().some(function(L){ if(!re.test(L)) return false; if(vlan==null) return true; var m=L.match(/ VLAN (\d+)/); return !m||String(m[1])===String(vlan); }); }
   /* plain keyword guard: any of these words in the question counts as asking, even if the reader did not tick it */
   var KW={starv:/starv|exhaust|snooping|rate[- ]limit/i,rogue:/rogue|dhcp spoof|unauthori[sz]ed|fake|illegitimate|snooping/i,dai:/\bARP\b|\bDAI\b|arp inspection/i,ipsg:/\bIP (?:address )?spoof|source guard|IPSG|ip verify/i,ipsgm:/MAC (?:address )?spoof|IP \+ MAC|IP and MAC|source guard|IPSG/i,mac:/MAC (?:address )?flood|\bCAM\b|MAC (?:address )?table (?:overflow|flood)|port[- ]security|maximum (?:of )?\d+ MAC/i,dtp:/switch spoof|\bDTP\b|VLAN hopping|trunk(?:ing)? negotiat|dynamic trunking|nonegotiate/i,bpdu:/\bSTP\b|spanning|BPDU|root bridge|root guard|portfast/i,
-    scan:/scan|sweep|reconnaiss/i,edgeIn:/scan|sweep|reconnaiss/i,syn:/\bSYN\b/i,slow:/slowloris|slow (?:http|read|post)/i,antiSpoof:/spoof/i,bogonIn:/bogon|spoof/i,smurf:/smurf|directed broadcast/i,dtag:/double[- ]?tag|VLAN hopping|native VLAN/i};
+    scan:/scan|sweep|reconnaiss/i,edgeIn:/scan|sweep|reconnaiss/i,syn:/\bSYN\b/i,slow:/slowloris|slow (?:http|read|post)/i,antiSpoof:/spoof/i,bogonIn:/bogon|special-use|martian|spoof[^.]{0,80}(?:into\s+(?:your|our|the)\s+network|from\s+(?:the\s+)?internet|external)|(?:external|outside|internet)[^.]{0,80}spoof|private\s+(?:source\s+)?address/i,smurf:/smurf|directed broadcast/i,dtag:/double[- ]?tag|VLAN hopping|native VLAN/i};
   function kw(k){ return KW[k]?KW[k].test(q):false; }
   /* only judge a tick against text that is a real security section and names that device: Detect is often pressed on one sentence (e.g. the NAT one) */
   var hasAtk=/defen[cd]|attack|security|protect|prevent/i.test(q);
@@ -431,6 +431,10 @@ function suggestions(C,configs,st){ var out=[], dis=st.dismissed||{}, idx={}, QT
   /* 6. a VLAN turned static by one fixed PC's table row, while a DHCP server is set */
   var hasDhcpSrv=st.devices.some(function(d){ return (d.cfg&&d.cfg.dhcpServer)||(d.cfg&&d.cfg.roles&&d.cfg.roles.dhcp); });
   Object.keys(st.vlans||{}).forEach(function(v){ var vi=st.vlans[v]||{}; if(vi.mode!=='static'||!vi.byPc||!hasDhcpSrv) return; var pc=st.devices.filter(function(d){return d.id===vi.byPc;})[0]; if(!pc) return;
+    /* only when the question puts this VLAN on DHCP, or another PC in it has no fixed address */
+    var vSaysDhcp=q.split(/(?<=[.;])\s+/).some(function(se){ return new RegExp('\\bVLAN\\s*'+v+'\\b','i').test(se)&&/dhcp|obtain|lease|dynamic/i.test(se)&&!/fixed|static/i.test(se); });
+    var otherDyn=(C.segs||[]).some(function(s0){ return s0.kind==='vlan'&&String(s0.vlan)===String(v)&&s0.hosts.some(function(h){ return h.d!==pc&&h.d.type!=='attacker'&&!(st.addr[h.key]&&st.addr[h.key].ip); }); });
+    if(!vSaysDhcp&&!otherDyn) return;
     add('vstat:'+v,'VLAN '+v+' back to DHCP?','VLAN '+v+' has no DHCP pool or relay because '+pc.name+'\'s table row gives it a fixed address. If the other PCs in VLAN '+v+' get their address by DHCP, set it back to DHCP ('+pc.name+' keeps its fixed address; keep it out of the pool in the grid).',[['vlans.'+v+'.mode','dhcp'],['vlans.'+v+'.byPc',null]]); });
   /* 5. DHCP defences on a VLAN whose PCs use fixed addresses */
   st.devices.forEach(function(d){ (d.cfg.ranges||[]).forEach(function(r,j){ if(!r.d||!(r.d.starv||r.d.rogue)) return; if(!(C.vlanStatic?C.vlanStatic(r.vlan):((st.vlans||{})[r.vlan]||{}).mode==='static')) return;

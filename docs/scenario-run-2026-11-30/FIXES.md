@@ -139,3 +139,10 @@
   - Pop-up: mechanism words count as asking (port security, DAI, trunking negotiation, unauthorised/fake DHCP server, IP Source Guard, PortFast…); "do not use OSPF" / "OSPF is not to be used" / "no static route" no longer suggest the opposite; NTP untick also respects MD5/password; new suggestion "VLAN n back to DHCP?" when one fixed PC row made a VLAN static while a DHCP server is set.
   - Table: Dynamic / DHCP-assigned / Obtained / Automatic read as DHCP. NTP key: "MD5 key authentication" reads nothing; "key 1 named ABCKEY" reads ABCKEY.
   - Regression: configs identical to 61d372b on all 1,637 states; sheet reader unchanged; all page tests and tool/ospf.js pass.
+- 17:25 (review agent, second pass over every drill of the day; index scratchpad/TEST-INDEX-2026-12-01.md): all drills reproduce on HEAD (P2's NTP key now read). Fixes:
+  - Reader "No Internet": "PC-A and PC-B must not …" ticks both; "… but PC-B is not / cannot." only when the clause ends there ("… but PC-B cannot ping PC-A" no longer ticks); "with / using / without / through …" after "the Internet" never ticks; "block PC-B from accessing the Internet" ticks; "no access to / denied access to / but not the Internet" give a hint only.
+  - Reader: "… on SW1 to defend against X and on SW2 to defend against Y" puts Y on SW2.
+  - Pop-up: "VLAN n back to DHCP?" only when the question puts that VLAN on DHCP or another PC in it has no fixed address (was firing on 3 of JY's scenarios); "Untick spoofed sources from the Internet" now fires when only "spoofing out" is asked (the PY1 drill slip). Across JY's 47 scenarios only the real cable-pull layout gets a suggestion.
+  - Warning text: a DAI-only switch with a recovery time now explains that DAI shuts a port only on an ARP flood and how to add the arp-inspection cause (type a DAI rate). Configs unchanged.
+  - Typed Appendix A: warns when the edge address is the network/broadcast address or sits inside the public block.
+  - Regression: configs identical to 61d372b on all 1,637 states; sheet reader unchanged; all page tests pass.

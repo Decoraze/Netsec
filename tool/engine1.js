@@ -65,6 +65,8 @@ function appx(rack){ rack=rack||{};
   if(rack.mode==='raw'){ var r=rack.raw||{}, e=parseCidr(r.edge)||(ip2n(r.edge)!==null?mk(r.edge,30):null), pub=parseCidr(r.pub);
     var o={raw:true, ok:!!e, edge:e?e.ip:'', edgeP:e?e.p:30, edgeMask:e?e.mask:'255.255.255.252', isp:(r.isp||'').trim(), pub:pub, pool1:(r.pool1||'').trim(), pool2:(r.pool2||'').trim(), stat:(r.stat||'').trim(), label:'typed Appendix A'};
     if(e&&!o.isp){ o.isp=(e.ipn===e.netn+1)?n2ip(e.netn+2):n2ip(e.netn+1); }
+    if(e&&e.p<31&&(e.ipn===e.netn||e.ipn===e.bcn)) o.bad='Appendix A (typed): the edge address '+e.ip+'/'+e.p+' is the '+(e.ipn===e.netn?'network':'broadcast')+' address of its subnet, so the router will refuse it. Type the edge interface address, e.g. 172.17.9.17/30.';
+    else if(e&&pub&&e.ipn>=pub.netn&&e.ipn<=pub.bcn) o.bad='Appendix A (typed): the edge address '+e.ip+' sits inside the public block '+pub.key+'. The edge (ISP link) address and the public block are two different rows of Appendix A.';
     if(pub){ if(!o.pool1) o.pool1=n2ip(pub.netn+1); if(!o.pool2){ var pu=rack.poolUse; o.pool2=pu==='all'?n2ip(pub.bcn-1):(+pu>=1&&+pu<=pub.bcn-pub.netn-1)?n2ip(pub.netn+(+pu)):n2ip(pub.bcn-2); } if(!o.stat) o.stat=n2ip(pub.bcn-1); }
     return o; }
   var c='ABCDEF'.indexOf(String(rack.col||'D').toUpperCase())+1, row=+rack.row||1, n=row*10+c, f=n-4*row-6, b=4*f, t=8*f, q=Math.floor(t/256), m=((t%256)+256)%256, pre='203.149.'+(210+q)+'.';
@@ -129,7 +131,7 @@ function analyse(st){
   function warn(m,dev){ C.W.push({m:m,dev:dev||''}); }
   C.warn=warn;
   C.note=function(dev,line,why){ C.auto.push({dev:dev,line:line,why:why}); };
-  C.A=appx(st.rack);
+  C.A=appx(st.rack); if(C.A&&C.A.bad) warn(C.A.bad);
 
   /* --- ranges + transit --- */
   C.ranges={}; C.transit={};

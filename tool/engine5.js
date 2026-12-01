@@ -13,6 +13,7 @@ function detect(st,raw){ var acts=[], hints=[], t=String(raw||'').replace(/[â€“â
   var anch=[], re1=/(?:security|defen[cs]es?|protection)\s+(?:on|at|in)\s+(?:the\s+)?(?:(?:access\s+|edge\s+|distribution\s+)?(?:switch|router|firewall)\s+)?([A-Za-z][\w-]*)/gi;
   while((m=re1.exec(t))){ var d1=devByName(st,m[1]); if(d1) anch.push({pos:m.index,d:d1}); }
   var re2=/configure\s+([A-Za-z][\w-]*)\s+to\s+(?:defend|prevent|protect|stop|mitigate)/gi; while((m=re2.exec(t))){ var d2=devByName(st,m[1]); if(d2) anch.push({pos:m.index,d:d2}); }
+  var re3=/\b(?:and\s+)?on\s+(?:the\s+)?(?:(?:access|edge|distribution)\s+)?(?:switch\s+|router\s+|firewall\s+)?([A-Za-z][\w-]*)\s+to\s+(?:defend|prevent|protect|stop|mitigate)/gi; while((m=re3.exec(t))){ var d3=devByName(st,m[1]); if(d3&&!anch.some(function(a){ return a.d===d3&&Math.abs(a.pos-m.index)<12; })) anch.push({pos:m.index,d:d3}); } anch.sort(function(a,b){return a.pos-b.pos;});
   anch.sort(function(a,b){return a.pos-b.pos;});
   function anchor(pos,pred){ var a=null; anch.forEach(function(x){ if(x.pos<pos) a=x.d; }); return (a&&pred(a))?a:null; }
   function tick(obj,path,val,label){ var old=getPath(obj,path); if(old===val){ acts.push({label:label+' (already set)',undo:null}); return; } setPath(obj,path,val); acts.push({label:label,undo:function(){ setPath(obj,path,old); }}); }
@@ -179,9 +180,13 @@ function detect(st,raw){ var acts=[], hints=[], t=String(raw||'').replace(/[â€“â
      only when the subject stands right before the negation and the verb is followed by "the Internet" */
   (function(){ var SUBJ="((?:PCs?|hosts?|users?)\\s+(?:in|on|of)\\s+VLAN\\s*\\d+|VLAN\\s*\\d+(?:\\s+(?:PCs?|hosts?|users?))?|[A-Za-z][\\w-]*\\d[\\w-]*|[A-Za-z]+-[A-Za-z0-9][\\w-]*)";
     var NEG="(?:must\\s+not|cannot|can\\s+not|can't|should\\s+not|shall\\s+not|may\\s+not|(?:is|are)\\s+not\\s+(?:allowed|permitted|able)\\s+to|(?:is|are)\\s+(?:blocked|denied|prevented)\\s+from|(?:is|are)\\s+unable\\s+to)";
-    var VERB="(?:be\\s+able\\s+to\\s+)?(?:access(?:ing)?|reach(?:ing)?|brows(?:e|ing)|surf(?:ing)?|us(?:e|ing)|connect(?:ing)?\\s+to|go(?:ing)?\\s+out\\s+to)\\s+(?:the\\s+)?internet\\b";
-    var re1=new RegExp(SUBJ+"\\s+"+NEG+"\\s+"+VERB,"gi"), re2=new RegExp("\\b(?:access|reach|browse|use)\\s+(?:the\\s+)?internet\\b[^.;]{0,60}?\\bbut\\s+"+SUBJ+"\\s+(?:is\\s+not|are\\s+not|isn't|aren't|cannot|can't|can\\s+not|must\\s+not|does\\s+not|do\\s+not)\\b","gi"), mm, subs=[];
-    while((mm=re1.exec(t))) subs.push(mm[1]); while((mm=re2.exec(t))) subs.push(mm[1]);
+    var VERB="(?:be\\s+able\\s+to\\s+)?(?:access(?:ing)?|reach(?:ing)?|brows(?:e|ing)|surf(?:ing)?|us(?:e|ing)|connect(?:ing)?\\s+to|go(?:ing)?\\s+out\\s+to)\\s+(?:the\\s+)?internet\\b(?!\\s+(?:with|using|unless|without|through|via|except|by|if|when)\\b)";
+    var SUBJI="(?:"+SUBJ.slice(1,-1)+")", SUBJ2="("+SUBJI+"(?:\\s*(?:,|and)\\s*"+SUBJI+")*)";
+    var re1=new RegExp(SUBJ2+"\\s+"+NEG+"\\s+"+VERB,"gi"), re2=new RegExp("\\b(?:access|reach|browse|use)\\s+(?:the\\s+)?internet\\b[^.;]{0,60}?\\b(?:but|while|whereas)\\s+"+SUBJ2+"\\s+(?:is\\s+not|are\\s+not|isn't|aren't|cannot|can't|can\\s+not|must\\s+not|does\\s+not|do\\s+not|should\\s+not)(?:\\s+(?:be\\s+)?(?:able|allowed|permitted)(?:\\s+to)?)?\\s*(?=[.;,)]|$)","gi"), mm, subs=[];
+    function split(x){ return x.split(/\s*(?:,|\band\b)\s*/i).filter(function(y){ return y&&y.trim(); }); }
+    while((mm=re1.exec(t))) subs=subs.concat(split(mm[1])); while((mm=re2.exec(t))) subs=subs.concat(split(mm[1]));
+    var re3=new RegExp("\\b(?:block|prevent|stop|bar|deny)\\s+"+SUBJ2+"\\s+from\\s+(?:accessing|reaching|using|browsing)\\s+(?:the\\s+)?internet\\b(?!\\s+(?:with|using|unless|without|through|via|except|by|if|when)\\b)","gi"); while((mm=re3.exec(t))) subs=subs.concat(split(mm[1]));
+    if(!subs.length&&/\binternet\b/i.test(t)&&/\bbut\s+not\s+(?:to\s+)?(?:the\s+)?internet\b|\bno\s+(?:internet\s+access|access\s+to\s+the\s+internet)\b|\bdenied\s+(?:internet\s+access|access\s+to\s+the\s+internet)\b|\bblocked\s+from\s+(?:the\s+)?internet\b|\bwithout\s+internet\s+access\b/i.test(t)) hints.push('Some PC may be barred from the Internet: if so, tick "No Internet for this VLAN" on its port range (or "No Internet" on a fixed-address PC).');
     function hostRange(h){ var hit=null; st.cables.forEach(function(c){ if(hit) return; var me=c.a.dev===h.id?c.a:(c.b.dev===h.id?c.b:null), ot=me===c.a?c.b:c.a; if(!me) return; var sw=st.devices.filter(function(x){return x.id===ot.dev;})[0]; if(!sw||!isSwitch(sw)) return;
         (sw.cfg.ranges||[]).forEach(function(r){ var pr=parseRange(r.ports); if(!hit&&pr&&!pr.bad&&pr.ports.indexOf(expandPort(ot.port))>=0) hit={sw:sw,r:r}; }); }); return hit; }
     subs.forEach(function(sj){ var vm=sj.match(/vlan\s*(\d+)/i);

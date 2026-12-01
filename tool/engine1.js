@@ -65,11 +65,11 @@ function appx(rack){ rack=rack||{};
   if(rack.mode==='raw'){ var r=rack.raw||{}, e=parseCidr(r.edge)||(ip2n(r.edge)!==null?mk(r.edge,30):null), pub=parseCidr(r.pub);
     var o={raw:true, ok:!!e, edge:e?e.ip:'', edgeP:e?e.p:30, edgeMask:e?e.mask:'255.255.255.252', isp:(r.isp||'').trim(), pub:pub, pool1:(r.pool1||'').trim(), pool2:(r.pool2||'').trim(), stat:(r.stat||'').trim(), label:'typed Appendix A'};
     if(e&&!o.isp){ o.isp=(e.ipn===e.netn+1)?n2ip(e.netn+2):n2ip(e.netn+1); }
-    if(pub){ if(!o.pool1) o.pool1=n2ip(pub.netn+1); if(!o.pool2) o.pool2=n2ip(pub.bcn-2); if(!o.stat) o.stat=n2ip(pub.bcn-1); }
+    if(pub){ if(!o.pool1) o.pool1=n2ip(pub.netn+1); if(!o.pool2){ var pu=rack.poolUse; o.pool2=pu==='all'?n2ip(pub.bcn-1):(+pu>=1&&+pu<=pub.bcn-pub.netn-1)?n2ip(pub.netn+(+pu)):n2ip(pub.bcn-2); } if(!o.stat) o.stat=n2ip(pub.bcn-1); }
     return o; }
   var c='ABCDEF'.indexOf(String(rack.col||'D').toUpperCase())+1, row=+rack.row||1, n=row*10+c, f=n-4*row-6, b=4*f, t=8*f, q=Math.floor(t/256), m=((t%256)+256)%256, pre='203.149.'+(210+q)+'.';
   var i2=String(rack.isp||'1')==='2'; if(i2) pre='129.126.'+(142+q)+'.'; var lk=i2?'172.17.10.':'172.17.9.';
-  return {raw:false, n:n, f:f, isp2:i2, ok:(f>=0&&b+3<=255&&c>0), edge:lk+(b+1), edgeP:30, edgeMask:'255.255.255.252', isp:lk+(b+2), pub:mk(pre+m,29), pool1:pre+(m+1), pool2:pre+(m+5), stat:pre+(m+6), label:'rack '+row+String(rack.col||'D').toUpperCase()+(i2?', ISP2':'')}; }
+  return {raw:false, n:n, f:f, isp2:i2, ok:(f>=0&&b+3<=255&&c>0), edge:lk+(b+1), edgeP:30, edgeMask:'255.255.255.252', isp:lk+(b+2), pub:mk(pre+m,29), pool1:pre+(m+1), pool2:pre+(m+(rack.poolUse==='all'?6:(+rack.poolUse>=1&&+rack.poolUse<=6)?+rack.poolUse:5)), stat:pre+(m+6), label:'rack '+row+String(rack.col||'D').toUpperCase()+(i2?', ISP2':'')}; }
 
 /* ---------------- state ---------------- */
 var SECRETS={user:'admin',pass:'Cisco123',enable:'Cisco123',tacKey:'tackey',radKey:'radkey',domain:'netsec.lab',ntpKey:'NTPKEY',ntpKeyId:'1'};

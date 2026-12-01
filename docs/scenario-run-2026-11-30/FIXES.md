@@ -104,3 +104,4 @@
   - Cable-pull warning: one merged note per router, worded as "only matters if the examiner pulls just one access cable".
   - Open (low): a route through the HSRP virtual address with a single downlink is not warned about (no past paper has that shape).
 - 12:20 (from JY's full run): the question check no longer keeps 'tick it by hand' warnings for double tagging, ping sweep / port scan, smurf, NAT without overload and AAA once they are ticked. Display only; configs unchanged.
+- 13:45 (approved by Aurelius, from the Set 2 drill): the question reader sets the NAT pool size from 'NAT pool ... with all the usable addresses' (pool to the last usable) and 'the first N usable addresses' (pool of N). The web-server-in-pool warning still fires if a static address is also needed. Configs unchanged unless that wording is in the question.

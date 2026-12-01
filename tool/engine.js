@@ -1462,17 +1462,19 @@ function detect(st,raw){ var acts=[], hints=[], t=String(raw||'').replace(/[–�
   scan(/mac\s+(?:add\w*\s+)?(?:table\s+)?flood\w*|cam\s+(?:table\s+)?overflow/g,'mac'); scan(/switch\s+spoof\w*|\bdtp\b|vlan\s+hopping/g,'dtp'); scan(/double[\s-]*tagg?\w*/g,'dtag');
   scan(/\bstp\b[^.#]{0,20}attack|bpdu|root\s+bridge\s+attack|spanning[\s-]tree[^.#]{0,20}attack/g,'bpdu');
   scan(/slowloris|slow\s+http/g,'slow'); scan(/syn\s+flood\w*/g,'syn'); scan(/ping\s+sweep\w*(?:\s+and\s+port\s+scan\w*)?|port\s+scan\w*/g,'scan'); scan(/smurf|directed[\s-]broadcast|amplification/g,'smurf');
-  found.sort(function(a,b){return a.pos-b.pos;});
+  found.sort(function(a,b){return a.pos-b.pos;}); var defSw={};
   var L2N={ipsgm:'IP + MAC spoofing',ipsg:'IP spoofing',starv:'DHCP starvation',rogue:'Rogue DHCP',dai:'ARP poisoning (DAI)',mac:'MAC flooding',dtp:'Switch spoofing (DTP)',bpdu:'STP / BPDU guard'};
   var fws=st.devices.filter(function(d){return d.type==='fw';}), rts=st.devices.filter(function(d){return d.type==='router';});
   found.forEach(function(f,i){ var nextPos=(found[i+1]?found[i+1].pos:t.length), tail=t.slice(f.end,Math.min(nextPos,f.end+80)), vm=tail.match(/(?:on|in|for)\s+vlan\s*(\d+)/i), vlan=vm?vm[1]:null;
-    if(L2N[f.kind]){ var sw=anchor(f.pos,isSwitch), cand=st.devices.filter(function(d){ return isSwitch(d)&&(d.cfg.ranges||[]).some(function(r){return !vlan||String(r.vlan)===vlan;}); });
+    if(L2N[f.kind]){ /* "DHCP starvation attack on SW1": the switch named right after the attack wins */
+      var tm=tail.match(/^\s*(?:attacks?\s+)?(?:on|at|in)\s+(?:the\s+)?(?:access\s+)?(?:switch\s+)?([A-Za-z][\w-]*)/i), tsw=tm?devByName(st,tm[1]):null; if(tsw&&!isSwitch(tsw)) tsw=null;
+      var sw=tsw||anchor(f.pos,isSwitch), cand=st.devices.filter(function(d){ return isSwitch(d)&&(d.cfg.ranges||[]).some(function(r){return !vlan||String(r.vlan)===vlan;}); });
       if(!sw) sw=only(cand); if(!sw){ hints.push(L2N[f.kind]+(vlan?' on VLAN '+vlan:'')+': tick it on the right switch range by hand.'); return; }
       var rs=(sw.cfg.ranges||[]).filter(function(r){return !vlan||String(r.vlan)===vlan;});
       /* the sentence names ports ("MAC flooding attack on any port G1/0/2 - 12"): tick only the ranges that hold those ports */
       var pm3=tail.match(new RegExp('\\bports?\\s+(?:G1\\/0\\/\\d+\\s*-\\s*(?:G1\\/0\\/)?\\d+|'+PRT+'|(?:GigabitEthernet|Gi|G)\\s?\\d+\\/\\d+\\/\\d+)','i'));
       if(pm3){ var want=parseRange(pm3[0].replace(/^ports?\s+/i,'').replace(/\s+/g,'')); if(want&&!want.bad){ var rs2=rs.filter(function(r){ var pr=parseRange(r.ports); return pr&&pr.ports.some(function(p){ return want.ports.indexOf(p)>=0; }); }); if(rs2.length) rs=rs2; } } if(!rs.length){ hints.push(sw.name+' has no port range'+(vlan?' in VLAN '+vlan:'')+' yet: add the range, then press Detect again ('+L2N[f.kind]+').'); return; }
-      rs.forEach(function(r){ tick(r.d,f.kind,true,sw.name+' / VLAN '+r.vlan+' → '+L2N[f.kind]); }); return; }
+      rs.forEach(function(r){ tick(r.d,f.kind,true,sw.name+' / VLAN '+r.vlan+' → '+L2N[f.kind]); }); defSw[sw.id]=sw; return; }
     if(f.kind==='dtag'){ var s2=anchor(f.pos,isSwitch)||only(st.devices.filter(function(d){return d.type==='l2sw'&&(d.cfg.ranges||[]).length;})); if(s2) tick(s2.cfg,'dtag',true,s2.name+' → Double tagging (native VLAN 999 on all trunks)'); else hints.push('Double tagging: tick it on a switch by hand.'); return; }
     if(f.kind==='slow'||f.kind==='syn'){ var F=anchor(f.pos,function(d){return d.type==='fw';})||only(fws); if(F) tick(F.cfg,f.kind,true,F.name+' → '+(f.kind==='slow'?'Slowloris':'TCP SYN flood')+' defence'); else hints.push((f.kind==='slow'?'Slowloris':'SYN flood')+': add a firewall, then tick it.'); return; }
     if(f.kind==='scan'){ var ar=anchor(f.pos,function(d){return d.type==='router';}), F2=anchor(f.pos,function(d){return d.type==='fw';})||(!ar?only(fws):null);
@@ -1501,6 +1503,8 @@ function detect(st,raw){ var acts=[], hints=[], t=String(raw||'').replace(/[–�
   if(/redundan|is down|cable[^.]{0,30}(?:pull|remov|unplug|disconnect)/i.test(t)) hints.push('Redundancy: the tool ticks it by itself when two L3 switches share the VLANs or the switches form a loop.');
   if(/surf the internet|access the internet|reach the internet/i.test(t)) hints.push('Internet access: NAT and routes are written automatically once an ISP is cabled to the edge device.');
   if(/syslog|\bntp\b|netflow|parser view|privilege level|out-of-band|\bvrf\b/i.test(t)) hints.push('Syslog / NTP / NetFlow / views / privilege / VRF mentioned: tick them under Topic 3 on the device.');
+  /* the recovery sentence covers every switch this question puts a defence on */
+  if(rv) Object.keys(defSw).forEach(function(k){ var dz=defSw[k]; if(String(dz.cfg.errSec||'')!==String(rv[1])) tick(dz.cfg,'errSec',String(rv[1]),dz.name+': auto-recover after '+rv[1]+' s'); });
   var ips=[], ri=/\b(\d{1,3}(?:\.\d{1,3}){3})\s*\/\s*(\d{1,2})\b/g; while((m=ri.exec(t))){ var c=mk(m[1],+m[2]); if(c) ips.push(c); }
   return {acts:acts,hints:hints,ips:ips}; }
 

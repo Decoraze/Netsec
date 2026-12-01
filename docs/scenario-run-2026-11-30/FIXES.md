@@ -114,3 +114,4 @@
   - Untick DHCP starvation / rogue DHCP on a VLAN whose PCs use fixed addresses.
   - Untick NTP "Authenticated" when the question gives no key.
   - Regression: configs, warnings and explain rows identical to 2bb7a92 on all 1,637 captured states; no suggestion on S1–S5, Paper D, Paper P or PY1–PY9 after Detect; page test tool/sugui.js (20 checks).
+- 16:10 (Paper P2 dry run, Aurelius told before the change): the question reader now ticks the switch named right after an attack ("DHCP starvation attack on SW1", "ARP poisoning attack on SW2"); before, it asked to tick them by hand. The recovery sentence ("must recover automatically after 60 seconds") now goes on every switch the question gives a defence, not just the last one named. Pasting a new question over the old one (without Detect) keeps the old one for the suggestions check. Regression: reader output identical on S1–S5, Paper D and PY1–PY9; configs identical on all 1,637 states.

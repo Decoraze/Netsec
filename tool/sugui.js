@@ -42,4 +42,10 @@ const S3=fs.readFileSync(path.join(__dirname,'sugfix-s3.json'),'utf8'), S5=fs.re
   await p.fill('#qText','Question 2. Configure NTP so that R1 is the NTP master using authentication key NTPKEY.'); await p.click('#bDetect'); await p.waitForTimeout(300);
   const t3=(await p.locator('#sug').isVisible())?await p.locator('#sug').innerText():''; ok(!/Untick DHCP starvation|Untick IP \+ MAC/.test(t3),'Q1 defences are not flagged after detecting Q2');
   ok(!/NTP/.test(t3),'NTP key now asked, so no NTP suggestion');
+  // pasting a new question over the old one without Detect still keeps the old one's defences
+  await p.evaluate(s=>window.TOOL.set(JSON.parse(s)),S5); await p.waitForTimeout(200);
+  await p.fill('#qText',Q5); await p.click('#bDetect'); await p.waitForTimeout(300);
+  await p.evaluate(()=>{ window.TOOL.state.qHist=[]; }); await p.fill('#qText','Question 2. Configure FW1 so the web server is reachable.'); await p.waitForTimeout(200);
+  await p.evaluate(()=>window.TOOL.refresh()); await p.waitForTimeout(300);
+  const t4=(await p.locator('#sug').isVisible())?await p.locator('#sug').innerText():''; ok(!/Untick/.test(t4),'paste-over without Detect: Q1 defences still count as asked');
   console.log('errors:',errs.length?errs:'none'); if(errs.length) bad++; console.log(bad?('sugui: '+bad+' FAILED'):'sugui: all ok'); await b.close(); })();
